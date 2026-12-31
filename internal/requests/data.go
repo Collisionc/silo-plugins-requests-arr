@@ -66,6 +66,10 @@ type order struct {
 	// Stays: it is tried again at the server that has it, whatever the rules
 	// say now. It matters until something is sent there again.
 	Stays bool `json:"stays,omitempty"`
+	// An approver can retry a failed Shelfarr request we created. Reused
+	// requests belong to someone else and are only ever read.
+	BookCreated bool `json:"book_created,omitempty"`
+	RetryBook   bool `json:"retry_book,omitempty"`
 }
 
 // part is what a person follows on its own: a movie, a series or one season.
@@ -240,6 +244,9 @@ type partKey struct {
 // titleKey names a title in unique keys. Silo's main ID comes first, so two
 // requests use the same one.
 func titleKey(title *pluginv1.RequestTitle) string {
+	if isBook(title.GetMediaType()) {
+		return title.GetMediaType() + ":" + title.GetExternalIds()[bookServer]
+	}
 	for _, provider := range []string{"tmdb", "tvdb", "imdb"} {
 		if id := title.GetExternalIds()[provider]; id != "" {
 			return title.GetMediaType() + ":" + provider + ":" + id
@@ -457,6 +464,16 @@ func (d *recordData) again(s settings, mediaType string) {
 	d.End = nil
 	d.Attempt++
 	for _, o := range d.Orders {
+		if isBook(mediaType) {
+			// Keep the destination and request ID. Even an explicit retry
+			// checks the original server before it considers another write.
+			o.RetryBook = o.BookCreated && o.Note.EntryID > 0
+			if o.Note.EntryID == 0 {
+				o.Note.Abort()
+			}
+			o.Parts[0].View = requested
+			continue
+		}
 		stuck, stays := false, o.staysPut(s, mediaType)
 		for _, p := range o.Parts {
 			if p.State == partGone || p.State == open && p.View.Phase == attention {

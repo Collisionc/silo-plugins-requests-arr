@@ -89,6 +89,9 @@ func describeDownload(out *view, progress *arr.Progress) {
 // quoted is a title in a sentence.
 func quoted(title *pluginv1.RequestTitle) string {
 	name := "“" + clip(title.GetName(), 100) + "”"
+	if isBook(title.GetMediaType()) {
+		return name + " (" + title.GetMediaType() + ")"
+	}
 	if title.GetYear() > 0 {
 		name += fmt.Sprintf(" (%d)", title.GetYear())
 	}

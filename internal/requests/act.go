@@ -26,8 +26,7 @@ const (
 	fieldReason   = "reason"
 )
 
-// Act performs one action. It only saves the decision; Handle talks to Radarr
-// and Sonarr.
+// Act saves the decision. Handle talks to the services.
 func (s *Server) Act(ctx context.Context, req *pluginv1.RequestActionRequest) (*pluginv1.RequestActionResponse, error) {
 	host, err := s.connected()
 	if err != nil {
@@ -50,8 +49,8 @@ func (s *Server) Act(ctx context.Context, req *pluginv1.RequestActionRequest) (*
 func (s *Server) create(ctx context.Context, host Host, req *pluginv1.RequestActionRequest) (*pluginv1.RequestActionResponse, error) {
 	title := req.GetTitle()
 	mediaType := title.GetMediaType()
-	if mediaType != movie && mediaType != series {
-		return refuse("unsupported", "Only movies and series can be requested."), nil
+	if mediaType != movie && mediaType != series && !isBook(mediaType) {
+		return refuse("unsupported", "This type of title cannot be requested."), nil
 	}
 	current := s.current()
 	planned := current.plan(mediaType, req.GetRules())
@@ -206,6 +205,12 @@ func readChoice(req *pluginv1.RequestActionRequest, offered []string) (choice, m
 	out := choice{versions: []string{standard}}
 	invalid := map[string]string{}
 	values := req.GetValues().GetFields()
+	if isBook(req.GetTitle().GetMediaType()) {
+		out.versions = offered
+		if len(req.GetSeasons()) > 0 || values[fieldSeasons] != nil {
+			invalid[fieldSeasons] = "Books have no seasons."
+		}
+	}
 	if given, ok := values[fieldVersions]; ok {
 		out.versions, out.versionsGiven = nil, true
 		for _, version := range stringsOf(given) {
@@ -416,7 +421,7 @@ func (h holdings) version(version string, listed []*pluginv1.RequestTitleSeason)
 	switch {
 	case len(listed) == 0 && h.taken[partKey{h.mediaType, version, arr.WholeTitle}]:
 		return isRequested
-	case h.mediaType == movie && h.has(version, nil):
+	case h.mediaType != series && h.has(version, nil):
 		return inLibrary
 	}
 	reason := ""
@@ -633,8 +638,11 @@ func needsApproval(viewer *pluginv1.RequestViewer, with4K bool) bool {
 	return grant(viewer, requestsystem.PermissionRequest) == approval || with4K && grant(viewer, requestsystem.Permission4K) == approval
 }
 
-// identified reports whether Radarr or Sonarr can find the title.
+// identified reports whether the service can find the title.
 func identified(title *pluginv1.RequestTitle) bool {
+	if isBook(title.GetMediaType()) {
+		return validWorkID.MatchString(title.GetExternalIds()[bookServer])
+	}
 	tmdb, tvdb := number(title, "tmdb"), number(title, "tvdb")
 	if title.GetMediaType() == movie {
 		return tmdb > 0
@@ -651,6 +659,9 @@ func number(title *pluginv1.RequestTitle, provider string) int {
 }
 
 func plainKind(mediaType string) string {
+	if isBook(mediaType) {
+		return versionName(mediaType) + "s"
+	}
 	if mediaType == movie {
 		return "Movies"
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"maps"
+	"net/http"
 	"slices"
 	"strconv"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/Silo-Community/silo-plugins-requests-arr/internal/arr"
+	"github.com/Silo-Community/silo-plugins-requests-arr/internal/shelfarr"
 )
 
 // Checks tests the settings an administrator edits in Silo, and says what can
@@ -37,12 +39,15 @@ func (Checks) TestConfiguration(ctx context.Context, req *pluginv1.TestConfigura
 	if err != nil {
 		return nil, status.Error(codes.InvalidArgument, "the settings could not be read")
 	}
+	ctx, cancel := context.WithTimeout(ctx, checkTimeout)
+	defer cancel()
+	if req.GetEditedKey() == bookServer {
+		return checkShelfarr(ctx, edited, req.GetBeforeSave()), nil
+	}
 	in, ok := slotOf(req.GetEditedKey(), edited)
 	if !ok {
 		return nil, status.Error(codes.InvalidArgument, "there is no such server")
 	}
-	ctx, cancel := context.WithTimeout(ctx, checkTimeout)
-	defer cancel()
 	if req.GetBeforeSave() && removes(in, edited, req) {
 		return checkRemoval(in, all), nil
 	}
@@ -65,6 +70,26 @@ func (Checks) TestConfiguration(ctx context.Context, req *pluginv1.TestConfigura
 		}
 	}
 	return &pluginv1.TestConfigurationResponse{Ok: true, OptionsByField: options}, nil
+}
+
+func checkShelfarr(ctx context.Context, edited *service, saving bool) *pluginv1.TestConfigurationResponse {
+	if saving && edited.URL == "" && edited.APIKey == "" {
+		return &pluginv1.TestConfigurationResponse{Ok: true}
+	}
+	if wrong := edited.checkConnection(); len(wrong) > 0 {
+		return failedCheck(wrong, nil)
+	}
+	// Verify the API envelope without requesting a title or searching external
+	// metadata providers. Write access is checked by Shelfarr when ordering.
+	if _, err := shelfarr.New(edited.URL, edited.APIKey).List(ctx, 1); err != nil {
+		switch shelfarr.StatusCode(err) {
+		case http.StatusUnauthorized, http.StatusForbidden:
+			return failedCheck(problems{"api_key": "Check the Shelfarr token and its requests:read scope."}, nil)
+		default:
+			return failedCheck(problems{"url": "Could not read requests from Shelfarr. Check the address and application prefix."}, nil)
+		}
+	}
+	return &pluginv1.TestConfigurationResponse{Ok: true}
 }
 
 func failedCheck(wrong problems, options map[string]*pluginv1.ConfigOptionList) *pluginv1.TestConfigurationResponse {

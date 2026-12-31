@@ -41,6 +41,12 @@ func (s shelf) count(p partKey, any bool) (have, missing int) {
 	if s.facts == nil {
 		return 0, 0
 	}
+	if isBook(p.mediaType) {
+		if !s.facts.GetUntracked() && (s.facts.GetPresent() || len(s.facts.GetFiles()) > 0) {
+			return 1, 0
+		}
+		return 0, 1
+	}
 	if p.mediaType == movie {
 		if fits(s.facts.GetFiles(), p.version, any) {
 			return 1, 0

@@ -11,6 +11,7 @@ import (
 
 	pluginv1 "github.com/Silo-Server/silo-plugin-sdk/pkg/pluginproto/silo/plugin/v1"
 	"github.com/Silo-Server/silo-plugin-sdk/pkg/pluginsdk/config"
+	"github.com/Silo-Server/silo-plugin-sdk/pkg/pluginsdk/requestsystem"
 
 	"github.com/Silo-Community/silo-plugins-requests-arr/internal/arr"
 )
@@ -22,16 +23,26 @@ const (
 )
 
 func versionName(version string) string {
-	if version == uhd {
+	switch version {
+	case ebook:
+		return "Ebook"
+	case audiobook:
+		return "Audiobook"
+	case uhd:
 		return "4K"
 	}
 	return "Standard"
 }
 
 const (
-	movie  = "movie"
-	series = "series"
+	movie      = "movie"
+	series     = "series"
+	ebook      = requestsystem.MediaEbook
+	audiobook  = requestsystem.MediaAudiobook
+	bookServer = "shelfarr"
 )
+
+func isBook(mediaType string) bool { return mediaType == ebook || mediaType == audiobook }
 
 // slot is one of the services an administrator can set up. Its key names the
 // entry in the plugin's configuration.
@@ -103,8 +114,8 @@ func slotFor(mediaType, version string) slot {
 	return slots[i]
 }
 
-// service is one configured Radarr or Sonarr. The JSON names are those of the
-// plugin's configuration.
+// service holds a connection. Only the video services use quality profiles,
+// folders, tags and monitoring options.
 type service struct {
 	// Name and Version are of a server in a list.
 	Name    string `json:"name"`
@@ -226,7 +237,7 @@ func readSettings(entries []*pluginv1.ConfigEntry) (settings, error) {
 	var problems []error
 	for _, entry := range entries {
 		key := entry.GetKey()
-		if _, ok := slotOf(key, &service{}); !ok {
+		if _, ok := slotOf(key, &service{}); !ok && key != bookServer {
 			continue
 		}
 		decoded, err := decodeService(entry.GetValue().AsMap())
@@ -239,6 +250,16 @@ func readSettings(entries []*pluginv1.ConfigEntry) (settings, error) {
 		}
 	}
 	return out, errors.Join(problems...)
+}
+
+// books is separate from the video slots. A single Shelfarr connection
+// accepts both book formats without requiring a quality profile or folder.
+func (s settings) books() *service {
+	found := s[bookServer]
+	if found == nil || found.APIKey == "" || checkAddress(found.URL) != "" {
+		return nil
+	}
+	return found
 }
 
 func decodeService(value map[string]any) (*service, error) {

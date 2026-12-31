@@ -101,6 +101,12 @@ type plan struct {
 // or the main server takes it. A rule that cannot be followed is found when the
 // order is due, where those who approve are told.
 func (s settings) plan(mediaType string, rules []*pluginv1.RequestRule) plan {
+	if isBook(mediaType) {
+		if s.books() == nil {
+			return plan{}
+		}
+		return plan{versions: []string{mediaType}}
+	}
 	out := plan{routes: map[string]*route{}}
 	for _, version := range []string{standard, uhd} {
 		_, to := decide(version, rules)
@@ -175,7 +181,7 @@ func (r *route) apply(found *service) *service {
 // fetched twice.
 func (d *recordData) reroute(rules []*pluginv1.RequestRule) {
 	for _, o := range d.Orders {
-		if !o.sent() && !o.Stays {
+		if !isBook(o.Version) && !o.sent() && !o.Stays {
 			_, o.Route = decide(o.Version, rules)
 		}
 	}

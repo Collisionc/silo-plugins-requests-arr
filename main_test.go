@@ -134,8 +134,8 @@ func TestAPIKeysAreMarkedSecret(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(m.GetGlobalConfigSchema()) != 6 {
-		t.Fatalf("%d settings, want 6", len(m.GetGlobalConfigSchema()))
+	if len(m.GetGlobalConfigSchema()) != 7 {
+		t.Fatalf("%d settings, want 7", len(m.GetGlobalConfigSchema()))
 	}
 	for _, schema := range m.GetGlobalConfigSchema() {
 		var parsed struct {

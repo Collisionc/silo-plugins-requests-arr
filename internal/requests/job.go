@@ -153,6 +153,9 @@ func (j *job) compare(ctx context.Context, o *order, p *part, unit *arr.Unit) er
 	arrived := have > 0 && (missing == 0 || unit != nil && unit.State == arr.OnDisk && have >= unit.Files)
 	switch p.State {
 	case partDone:
+		if isBook(j.mediaType()) && j.library.facts.GetUntracked() {
+			return nil
+		}
 		// Silo sends another event once it is sure that a copy is gone. Until
 		// then a better one may be about to take its place.
 		if have == 0 && !j.library.facts.GetSettling() {
@@ -261,6 +264,9 @@ func (j *job) follow(ctx context.Context, o *order) error {
 	if o.inFlight(j.now()) {
 		j.at(o.Note.SentAt.Add(settleTime))
 		return nil
+	}
+	if isBook(j.mediaType()) {
+		return j.followBook(ctx, o, wanted)
 	}
 	if !o.Refused.IsZero() && j.now().Before(o.Refused.Add(refusalPause(o.Refusals))) {
 		j.at(o.Refused.Add(refusalPause(o.Refusals)))

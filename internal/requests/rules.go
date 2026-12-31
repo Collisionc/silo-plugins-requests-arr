@@ -15,10 +15,21 @@ import (
 	"google.golang.org/protobuf/types/known/structpb"
 )
 
+const bookRouting = "Ebooks and audiobooks always use the Shelfarr connection. Routing rules apply to movies and series."
+
 // RuleForm asks where a rule sends each version of a title, and what it changes
 // on the server it chose.
 func (s *Server) RuleForm(ctx context.Context, req *pluginv1.RequestRuleFormRequest) (*pluginv1.RequestRuleFormResponse, error) {
 	mediaType, current := req.GetMediaType(), s.current()
+	if isBook(mediaType) {
+		out := &pluginv1.RequestRuleFormResponse{Form: &pluginv1.RequestForm{
+			Fields: []*pluginv1.RequestField{{Id: bookServer, Type: "info", Label: "Shelfarr", Help: bookRouting}},
+		}}
+		if req.GetBeforeSave() {
+			out.FieldErrors = map[string]string{bookServer: bookRouting}
+		}
+		return out, nil
+	}
 	if mediaType != movie && mediaType != series {
 		return nil, status.Error(codes.InvalidArgument, "rules are for movies and series")
 	}
@@ -189,6 +200,19 @@ func fieldOptions(from []pick, known bool, chosen ...string) []*pluginv1.Request
 // the names of what a rule changes on them.
 func (s *Server) DescribeRules(ctx context.Context, req *pluginv1.DescribeRequestRulesRequest) (*pluginv1.DescribeRequestRulesResponse, error) {
 	mediaType, current := req.GetMediaType(), s.current()
+	if isBook(mediaType) {
+		detail := "Shelfarr"
+		if current.books() == nil {
+			detail = "Set up Shelfarr to take book requests."
+		}
+		out := &pluginv1.DescribeRequestRulesResponse{
+			Outcomes: []*pluginv1.RequestRuleOutcome{{Label: versionName(mediaType), Detail: detail}},
+		}
+		for range req.GetRules() {
+			out.Rules = append(out.Rules, &pluginv1.RequestRuleSummary{Problem: bookRouting})
+		}
+		return out, nil
+	}
 	if mediaType != movie && mediaType != series {
 		return nil, status.Error(codes.InvalidArgument, "rules are for movies and series")
 	}

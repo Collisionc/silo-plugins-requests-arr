@@ -4,10 +4,10 @@
   "checksum": "__CHECKSUM__",
   "silo_api_version": "v1",
   "presentation": {
-    "display_name": "Sonarr & Radarr Requests",
-    "summary": "Run or fulfill movie and series requests with Sonarr and Radarr.",
-    "description_markdown": "Use the plugin to run requests itself: people can request movies, series, or specific seasons in Standard or 4K, and the plugin tracks each request until it arrives in the library. Silo controls who can request what, whose requests need approval, and which rules send titles to other servers, folders, or quality profiles.\n\nOr use it only to fulfill requests approved by Silo's built-in system, with multiple Sonarr and Radarr connections and Silo's routing rules.",
-    "setup_markdown": "To run requests with the plugin, open **Settings > Requests** and choose Sonarr & Radarr Requests under **Run requests with**. Then add Radarr, Sonarr, or both under **Plugin settings**. To offer 4K, add a separate 4K Radarr or 4K Sonarr server. To send some titles elsewhere, such as anime to its own Sonarr, add the server under **More Radarr servers** or **More Sonarr servers** and make a rule for it on the same page.\n\nTo keep Silo's built-in request system, leave **Run requests with** unchanged and add your Sonarr and Radarr connections under **Servers** on the same page.",
+    "display_name": "Sonarr, Radarr & Shelfarr Requests",
+    "summary": "Request movies, series, ebooks and audiobooks with Radarr, Sonarr and Shelfarr.",
+    "description_markdown": "Use Shelfarr for ebooks and audiobooks, Radarr for movies and Sonarr for series or specific seasons. Silo controls permissions and approvals. The plugin follows each order through download and library import. Video requests can use Standard and 4K servers and routing rules.\n\nSilo's built-in request system can also use this plugin to send approved movie and series requests to Sonarr and Radarr.",
+    "setup_markdown": "In **Settings > Requests**, choose **Sonarr, Radarr & Shelfarr Requests** under **Run requests with**. Add the services you use under **Plugin settings**. For ebooks and audiobooks, enter the Shelfarr address and a user token with search:read, requests:read and requests:write. Book search requires a Silo host and client with request-system search support.\n\nFor 4K, add a separate 4K Radarr or Sonarr server. Add other video servers under **More Radarr servers** or **More Sonarr servers** and create routing rules on the same page.\n\nFor Silo's built-in movie and series requests, leave **Run requests with** unchanged and add Sonarr and Radarr connections under **Servers**.",
     "homepage_url": "https://github.com/Silo-Community/silo-plugins-requests-arr",
     "source_url": "https://github.com/Silo-Community/silo-plugins-requests-arr",
     "support_url": "https://github.com/Silo-Community/silo-plugins-requests-arr/issues",
@@ -339,8 +339,8 @@
     {
       "type": "request_system.v1",
       "id": "requests",
-      "display_name": "Sonarr & Radarr Requests",
-      "description": "Runs requests with Sonarr and Radarr: form, ordering, and status.",
+      "display_name": "Sonarr, Radarr & Shelfarr Requests",
+      "description": "Handles requests, approvals and status for movies, series, ebooks and audiobooks.",
       "request_system": {
         "revision": 1,
         "supports_rules": true
@@ -348,6 +348,34 @@
     }
   ],
   "global_config_schema": [
+    {
+      "key": "shelfarr",
+      "title": "Shelfarr",
+      "description": "Ebooks and audiobooks. Requests use the account that owns the token.",
+      "json_schema": "{\"type\":\"object\",\"properties\":{\"url\":{\"type\":\"string\"},\"api_key\":{\"type\":\"string\",\"writeOnly\":true}},\"additionalProperties\":false}",
+      "admin_form": {
+        "fields": [
+          {
+            "key": "url",
+            "label": "Address",
+            "control": "ADMIN_FORM_CONTROL_TEXT",
+            "placeholder": "http://shelfarr:5056",
+            "description": "Include any application prefix. Omit /api/v1."
+          },
+          {
+            "key": "api_key",
+            "label": "API token",
+            "control": "ADMIN_FORM_CONTROL_PASSWORD",
+            "description": "Create a token in Shelfarr under Profile > API tokens with search:read, requests:read and requests:write.",
+            "secret": true
+          }
+        ]
+      },
+      "check_before_save": true,
+      "destination_fields": [
+        "url"
+      ]
+    },
     {
       "key": "radarr",
       "title": "Radarr",

@@ -1,26 +1,25 @@
-# Sonarr & Radarr Requests
+# Sonarr, Radarr & Shelfarr Requests
 
-A Silo plugin (`silo.requests.arr`) for movie and series requests with Sonarr
-and Radarr. Choose how to use it in Silo under **Settings > Requests**:
+A Silo plugin (`silo.requests.arr`) for movies, series,
+[ebooks and audiobooks](#ebooks-and-audiobooks-with-shelfarr). Choose how to
+use it in Silo under **Settings > Requests**.
 
 | Run requests with | What the plugin does | Servers |
 | --- | --- | --- |
-| [Sonarr & Radarr Requests](#run-requests-with-the-plugin) | Runs requests itself: the form, ordering, and status people see | One Standard and one 4K server each for Radarr and Sonarr, plus extra servers for [rules](#rules-and-more-servers) |
+| [Sonarr, Radarr & Shelfarr Requests](#run-requests-with-the-plugin) | Handles search for books, request forms, ordering and status | One Shelfarr server for books. Standard and 4K servers for Radarr and Sonarr, plus extra video servers for [rules](#rules-and-more-servers) |
 | [Silo (built in)](#fulfill-requests-for-silos-built-in-system) | Orders what Silo's built-in system approved | Multiple connections, chosen by Silo's routing rules |
 
-Updating the plugin changes nothing until you switch under **Run requests
-with**. Running requests with the plugin requires a Silo server with
-`request_system.v1`, which no released version has yet. Rules also require a
-Silo server that supports them; without rule support, every request goes to the
-main servers. An older Silo server cannot install or load a plugin version that
-includes `request_system.v1`.
+Running requests with the plugin requires a Silo server with
+`request_system.v1`. Check for **Run requests with** and the request-system
+API before installing. Silo 0.24.0 does not expose the book request endpoints.
+Without rule support, video requests go to the main servers.
 
 ## Run requests with the plugin
 
-People can request movies, series, or specific seasons in any Silo app. The
-plugin sends requests to Radarr or Sonarr and tracks them until they arrive in
-the library. Silo controls who can request titles, request limits, 4K access,
-and which requests need approval.
+Silo controls permissions, limits and approvals. For books, see
+[Shelfarr setup](#ebooks-and-audiobooks-with-shelfarr). For movies, series and
+specific seasons, the plugin sends requests to Radarr or Sonarr and tracks
+them until they arrive in the library.
 
 - **Versions.** Standard, plus 4K when a 4K server is configured. One request
   can include both, and each version is tracked separately. If no version is
@@ -41,10 +40,10 @@ and which requests need approval.
   files are missing, it turns on monitoring and searches. It never changes a
   title's quality profile.
 
-### Set it up
+### Set up Sonarr and Radarr
 
 1. Install or update the plugin.
-2. Open **Settings > Requests** and choose Sonarr & Radarr Requests under **Run
+2. Open **Settings > Requests** and choose Sonarr, Radarr & Shelfarr Requests under **Run
    requests with**.
 3. On the same page, open **Radarr** or **Sonarr** under **Plugin settings**.
    Enter the address and API key, then select **Check connection**. Choose a
@@ -61,10 +60,58 @@ this when you save and again before ordering. If a profile no longer matches,
 the request notifies approvers and resumes automatically once the profile is
 fixed.
 
-Each server has the same options as a built-in system connection: tags, search
+Each video server has the same options as a built-in system connection: tags, search
 right away, minimum availability, series type, season folders, metadata
 language, whole-series monitoring policy, and anime overrides. Turning
 **Monitor movies** off adds movies unmonitored without searching.
+
+### Ebooks and audiobooks with Shelfarr
+
+You can run Shelfarr alone or alongside the video servers. You need a Silo host
+that implements [request-system search and actions](https://github.com/Silo-Server/silo-server/blob/feat/request-rules/internal/apiv2/request_system.go).
+The built-in movie and series router cannot send books. A client also needs
+to expose book search, or you can use the server API below.
+
+1. In Shelfarr, create a user token under **Profile > API tokens** with
+   `search:read`, `requests:read` and `requests:write`. Prefer a dedicated
+   account. All Silo book orders use that account and its Shelfarr approval
+   settings. The plugin sends no Silo user names or email addresses.
+2. In Silo, select **Sonarr, Radarr & Shelfarr Requests** under **Settings >
+   Requests > Run requests with**. Open **Plugin settings > Shelfarr**.
+3. Enter the base address, such as `http://shelfarr:5056` or
+   `https://media.example.org/books`, and the token without the `Bearer`
+   prefix. **Check connection** reads one page of requests without placing
+   an order. Save to enable **Ebooks** and **Audiobooks**.
+4. Configure Silo permissions for each format. A request covers one format.
+   Request the other separately. Profiles with a rating limit may see no
+   results because Shelfarr does not provide a content rating.
+
+On a compatible Silo host, use an authenticated Silo account and profile to
+search with `GET /api/v2/request-system/search?media_type=ebook&query=Dune`.
+Use `audiobook` for audio. Send the chosen result's complete `external_ids`
+map and matching `media_type` to `POST /api/v2/request-system/actions` with
+`action_id` and `kind` both set to `create`. Set `preview` to `true` to
+check availability without ordering. For submission, omit `preview` and
+include a new UUID in `submission_id`. Reuse it when repeating the same
+submission. Follow the returned record IDs under `/api/v2/request-system/requests`.
+
+Shelfarr's [v1 search API](https://shelfarr.org/getting-started.html#api-access)
+returns up to 20 results. On selection, the plugin searches again using the
+catalog title and checks the work ID and format. If a result has changed or
+fallen out of the results, search again. Silo uses the provider ID and ISBN
+when available to match the book to its library. **Downloaded** means
+Shelfarr finished. **Available** means Silo can see the book in the requester's
+library on hosts that track books. If it stays downloaded, check the library
+path, scan and matching metadata.
+
+Before ordering, the plugin checks the 100 most recent requests visible to
+the token and reuses a matching active request. It saves the request ID for
+status checks. If submission is uncertain, it checks again and asks for an
+administrator's help before resending. Check Shelfarr before choosing **Retry**.
+For a failed or missing release on an order this plugin created, retrying
+from Silo requires the optional `requests:admin` token scope. You can also
+retry directly in Shelfarr. Canceling in Silo stops tracking and leaves any
+existing Shelfarr order in place.
 
 ### Rules and more servers
 

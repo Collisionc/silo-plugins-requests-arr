@@ -1,7 +1,6 @@
-// Command silo-plugins-requests-arr handles Silo's movie and series requests
-// with Sonarr and Radarr. An administrator chooses whether it runs requests by
-// itself (request_system.v1) or only fulfills the ones Silo's built-in system
-// approved (request_router.v1).
+// Command silo-plugins-requests-arr handles Silo requests with Sonarr, Radarr
+// and Shelfarr (request_system.v1). It can also fulfill Silo's built-in movie
+// and series requests (request_router.v1).
 package main
 
 import (

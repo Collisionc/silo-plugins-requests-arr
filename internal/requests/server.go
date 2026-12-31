@@ -1,4 +1,4 @@
-// Package requests is a request system that orders from Radarr and Sonarr by
+// Package requests is a request system that orders from Radarr, Sonarr and Shelfarr by
 // itself. Silo stores its records and says who may do what; everything a
 // request does and says is decided here.
 package requests
@@ -78,9 +78,13 @@ func (s *Server) Describe(context.Context, *pluginv1.DescribeRequestSystemReques
 			with4K = append(with4K, mediaType)
 		}
 	}
+	if current.books() != nil {
+		out.MediaTypes = append(out.MediaTypes, ebook, audiobook)
+		out.MediaTypeNames = map[string]string{ebook: "Ebooks", audiobook: "Audiobooks"}
+	}
 	if len(out.MediaTypes) == 0 {
 		out.MediaTypes = []string{movie, series}
-		out.Ready, out.Problem = false, "Add a Radarr or Sonarr server in Settings > Requests."
+		out.Ready, out.Problem = false, "Add Radarr, Sonarr or Shelfarr in Settings > Requests."
 	}
 	if len(with4K) > 0 {
 		out.Permissions = []*pluginv1.RequestPermission{{
