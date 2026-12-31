@@ -39,7 +39,7 @@ const (
 	listPage     = "GET /books/requests"
 	orderPage    = "POST /books/requests"
 	cancelPage   = "POST /books/cancel"
-	notForYou    = "You cannot request books here. An administrator can change that."
+	notForYou    = "You cannot request audiobooks here. An administrator can change that."
 	notForThem   = "This page was opened for another profile. Go back to Silo and open it again."
 	outOfDate    = "This search is out of date. Search again."
 	notAvailable = "The book server is not available. Try again later."
@@ -252,13 +252,12 @@ func TestBooksPageRunsNothingElse(t *testing.T) {
 // What the page's script reads.
 func TestBooksPageAnswers(t *testing.T) {
 	w := openTo(t, forEveryone)
-	w.books.Put(maria, shelfarr.Downloading, duneIn(audiobook))
+	w.books.Put(maria, shelfarr.Downloading, duneIn(ebook)) // says nothing about the audiobook
 	w.books.AsAdmin()
 	sealed := regexp.MustCompile(`"order":"[\w-]{100,}"`)
 	status, body := w.page(parent, searchPage+"dune", nil)
 	want := `{"books":[{"title":"Dune","author":"Frank Herbert","year":1965,"cover":"https://example.org/dune.jpg","works":["openlibrary:OL893415W","hardcover:312460"],"formats":[` +
-		`{"name":"Ebook","order":"…","state":null},` +
-		`{"name":"Audiobook","order":"…","state":{"id":0,"label":"Downloading","detail":"","tone":""}}]}]}`
+		`{"name":"Audiobook","order":"…","state":null}]}]}`
 	if got := sealed.ReplaceAllString(body, `"order":"…"`); status != 200 || got != want {
 		t.Errorf("search: %d %s, want %s", status, got, want)
 	}
@@ -266,8 +265,12 @@ func TestBooksPageAnswers(t *testing.T) {
 	if want := `{"id":2,"label":"Requested","detail":"","tone":""}`; status != 200 || body != want {
 		t.Errorf("order: %d %s, want %s", status, body, want)
 	}
+	_, body = w.page(child, searchPage+"dune", nil)
+	if want := `"state":{"id":0,"label":"Requested","detail":"","tone":""}}]}]}`; !strings.HasSuffix(body, want) {
+		t.Errorf("what somebody else requested: %s, want …%s", body, want)
+	}
 	status, body = w.page(parent, listPage, nil)
-	want = `{"requests":[{"id":2,"label":"Requested","detail":"","tone":"","title":"Dune","author":"Frank Herbert","work":"hardcover:312460","format":"Ebook",` +
+	want = `{"requests":[{"id":2,"label":"Requested","detail":"","tone":"","title":"Dune","author":"Frank Herbert","work":"hardcover:312460","format":"Audiobook",` +
 		`"created":"2027-03-01T12:00:00Z","live":true,"cancel":true,"again":false}]}`
 	if status != 200 || body != want {
 		t.Errorf("list: %d %s, want %s", status, body, want)
@@ -281,21 +284,22 @@ func TestBooksPageAnswers(t *testing.T) {
 
 func TestBooksPageSearch(t *testing.T) {
 	w := openTo(t, forEveryone,
-		shelfarrtest.Result{IDs: []string{"hardcover:99"}, Title: "Dune", Author: "Brian Herbert", Cover: "http://private/cover", Formats: []string{ebook}},
+		shelfarrtest.Result{IDs: []string{"hardcover:99"}, Title: "Dune", Author: "Brian Herbert", Cover: "http://private/cover", Formats: []string{audiobook}},
 		duneBook,
+		shelfarrtest.Result{IDs: []string{"hardcover:98"}, Title: "Dune", Author: "Only an ebook", Formats: []string{ebook}},
 		shelfarrtest.Result{IDs: []string{duneWork}, Title: "Dune twice", Author: "Frank Herbert"},
 		shelfarrtest.Result{IDs: []string{"hardcover:45"}, Title: "Dune", Author: "Frank Herbert", Kind: "comic"},
 		shelfarrtest.Result{IDs: []string{"wrong"}, Title: "Dune", Author: "Frank Herbert"},
 	)
 	// Shelfarr shows a book it knows by the ID of another catalog.
-	w.books.Put(us, shelfarr.Completed, duneIn(ebook))
-	w.books.Put(us, shelfarr.Failed, duneIn(audiobook))
+	w.books.Put(us, shelfarr.Completed, duneIn(audiobook))
+	w.books.Put(us, shelfarr.Failed, duneIn(ebook))
 	found := w.finds(parent, " Dune\tHerbert ")
 	if len(found) != 2 || found[0].Author != "Brian Herbert" || found[0].Cover != "" || len(found[0].Formats) != 1 || found[1].Title != "Dune" {
 		t.Fatalf("found %+v", found)
 	}
 	formats := found[1].Formats
-	if len(formats) != 2 || !reflect.DeepEqual(formats[0].State, &bookState{Label: "Downloaded", Tone: "good"}) || formats[1].State != nil {
+	if len(formats) != 1 || !reflect.DeepEqual(formats[0].State, &bookState{Label: "Downloaded", Tone: "good"}) {
 		t.Errorf("the formats of Dune are %+v", formats)
 	}
 
@@ -324,14 +328,14 @@ func TestBooksPageSearch(t *testing.T) {
 }
 
 func TestBooksPageRequest(t *testing.T) {
-	w := openTo(t, forEveryone)
-	w.books.Own(duneIn(audiobook))
+	w := openTo(t, forEveryone, duneBook, emmaBook)
+	w.books.Own(shelfarrtest.Book{Format: audiobook, Title: "Emma", IDs: emmaBook.IDs})
 	formats := w.finds(child, "dune")[0].Formats
 	if got, want := w.orders(child, formats[0]), (bookState{ID: 1, Label: "Requested"}); got != want {
 		t.Errorf("the page says %+v, want %+v", got, want)
 	}
 	want := map[string]any{
-		"work_id": duneWork, "source_work_ids": []any{duneWork, "hardcover:312460"}, "book_type": ebook,
+		"work_id": duneWork, "source_work_ids": []any{duneWork, "hardcover:312460"}, "book_type": audiobook,
 		"title": "Dune", "author": "Frank Herbert", "year": 1965., "external_source": "silo:7/p8",
 	}
 	if got := w.books.Ordered(); !reflect.DeepEqual(got, want) {
@@ -341,7 +345,7 @@ func TestBooksPageRequest(t *testing.T) {
 	if got, want := w.orders(parent, formats[0]), (bookState{Label: "Already requested"}); got != want {
 		t.Errorf("a second request: %+v, want %+v", got, want)
 	}
-	if got, want := w.orders(parent, formats[1]), (bookState{Label: "Downloaded", Detail: "The book server already has this book.", Tone: "good"}); got != want {
+	if got, want := w.orders(parent, w.finds(parent, "emma")[0].Formats[0]), (bookState{Label: "Downloaded", Detail: "The book server already has this book.", Tone: "good"}); got != want {
 		t.Errorf("a book that is there: %+v, want %+v", got, want)
 	}
 	w.has("silo pending")
@@ -361,7 +365,8 @@ func TestBooksPageTakesOnlyWhatWasFound(t *testing.T) {
 	}
 	for name, order := range map[string]string{
 		"nothing": "", "no order": "?", "too short": "AAAA", "changed": sealed[:middle] + other + sealed[middle+1:], "cut off": sealed[:middle],
-		"unsigned": sealed[43:], "signed by another": visit{key: []byte("another")}.seal(shelfarr.Order{WorkID: duneWork, Type: ebook, Title: "Dune"}),
+		"unsigned": sealed[43:], "signed by another": visit{key: []byte("another")}.seal(shelfarr.Order{WorkID: duneWork, Type: audiobook, Title: "Dune"}),
+		"an ebook": visit{key: []byte(shelfarrtest.Token)}.seal(shelfarr.Order{WorkID: duneWork, Type: ebook, Title: "Dune"}),
 	} {
 		t.Run(name, func(t *testing.T) {
 			w.fails(parent, orderPage, map[string]any{"order": order}, http.StatusBadRequest, outOfDate)
@@ -369,7 +374,7 @@ func TestBooksPageTakesOnlyWhatWasFound(t *testing.T) {
 	}
 	// A form on another website can send a person's browser here, but not as
 	// JSON.
-	w.books.Put(us, shelfarr.Pending, duneIn(audiobook))
+	w.books.Put(us, shelfarr.Pending, duneIn(ebook))
 	w.books.Change(1, func(r *shelfarrtest.Request) { r.Source = "silo:7/p7" })
 	for _, kind := range []string{"", "text/plain", "application/x-www-form-urlencoded", "multipart/form-data; boundary=x", "text/plain; application/json", "application/json;;"} {
 		for _, path := range []string{"/books/requests", "/books/cancel"} {
@@ -415,7 +420,7 @@ func TestBooksPageStates(t *testing.T) {
 	} {
 		t.Run(fmt.Sprint(test.status, test.attention), func(t *testing.T) {
 			w := openTo(t, forEveryone)
-			w.books.Put(us, test.status, duneIn(ebook))
+			w.books.Put(us, test.status, duneIn(audiobook))
 			w.books.Change(1, func(r *shelfarrtest.Request) { r.Source, r.Attention = "silo:7/p7", test.attention })
 			got := w.lists(parent)
 			if len(got) != 1 {
@@ -447,7 +452,7 @@ func TestBooksPageShowsPeopleTheirOwn(t *testing.T) {
 	w := openTo(t, forEveryone)
 	w.books.AsAdmin()
 	for i, source := range []string{"silo:7/p7", "silo:7/p8", "silo:8/p7", "silo:7/p70", "silo:17/p7", "silo:7/", "silo", "web", "silo:1/p1"} {
-		w.books.Put(maria, shelfarr.Failed, duneIn(ebook))
+		w.books.Put(maria, shelfarr.Failed, duneIn(audiobook))
 		w.books.Change(i+1, func(r *shelfarrtest.Request) { r.Source = source })
 	}
 	for name, test := range map[string]struct {
@@ -470,12 +475,12 @@ func TestBooksPageShowsPeopleTheirOwn(t *testing.T) {
 
 func TestBooksPageCancel(t *testing.T) {
 	const gone = "This request is no longer there."
-	w := openTo(t, forEveryone)
+	w := openTo(t, forEveryone, duneBook, emmaBook)
 	w.books.AsAdmin()
 	formats := w.finds(parent, "dune")[0].Formats
 	w.orders(parent, formats[0])
-	w.orders(child, formats[1])
-	w.books.Put(maria, shelfarr.Pending, shelfarrtest.Book{Format: ebook, Title: "Emma", IDs: []string{"hardcover:1"}})
+	w.orders(child, w.finds(child, "emma")[0].Formats[0])
+	w.books.Put(maria, shelfarr.Pending, shelfarrtest.Book{Format: audiobook, Title: "Emma", IDs: []string{"hardcover:1"}})
 
 	// What is somebody else's looks like what does not exist.
 	for name, id := range map[string]any{"the child's": 2, "Maria's": 3, "one that is not there": 9} {
@@ -498,6 +503,21 @@ func TestBooksPageCancel(t *testing.T) {
 	}
 	w.orders(parent, formats[0])
 	w.has("silo failed", "silo pending", "maria pending", "silo pending")
+}
+
+// An ebook that was requested when that was possible is still there to follow
+// and to cancel.
+func TestBooksPageKeepsEarlierEbooks(t *testing.T) {
+	w := openTo(t, forEveryone)
+	w.books.Put(us, shelfarr.Downloading, duneIn(ebook))
+	w.books.Change(1, func(r *shelfarrtest.Request) { r.Source = "silo:7/p7" })
+	if got := w.lists(parent); len(got) != 1 || got[0].Format != "Ebook" || got[0].Label != "Downloading" || !got[0].Cancel {
+		t.Errorf("the list has %+v", got)
+	}
+	if status, body := w.page(parent, cancelPage, map[string]any{"id": 1}); status != 200 {
+		t.Errorf("cancelled: %d %s", status, body)
+	}
+	w.has("silo failed")
 }
 
 // People are told what they can do something about, and only administrators can

@@ -99,7 +99,7 @@ var outsideWrites = map[string]struct {
 	}, func(w *world) bool { return w.sonarr.Count("PUT /api/v3/series/201") == 2 }},
 	"ordering a book": {"request", func(w *world) string {
 		w.addBooks()
-		return w.request(alice, bookTitle(ebook), nil)
+		return w.request(alice, bookTitle(audiobook), nil)
 	}, func(w *world) bool { return w.books.Count(shelfarrtest.Order) == 1 }},
 	"ordering a book again after a retry": {"request", func(w *world) string {
 		return retriedBook(w, func() { w.books.Delete(1) })
@@ -116,7 +116,7 @@ var outsideWrites = map[string]struct {
 func retriedBook(w *world, happens func()) string {
 	w.addBooks()
 	w.books.Allow(everyScope...)
-	id := w.request(alice, bookTitle(ebook), nil)
+	id := w.request(alice, bookTitle(audiobook), nil)
 	w.deliver()
 	happens()
 	w.pass(time.Minute)

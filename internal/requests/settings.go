@@ -45,6 +45,12 @@ const (
 
 func isBook(mediaType string) bool { return mediaType == ebook || mediaType == audiobook }
 
+// requestable reports whether titles of this type can be requested. Ebooks
+// cannot. Those that were requested before are still followed.
+func requestable(mediaType string) bool {
+	return mediaType == movie || mediaType == series || mediaType == audiobook
+}
+
 // slot is one of the services an administrator can set up. Its key names the
 // entry in the plugin's configuration.
 type slot struct {

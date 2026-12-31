@@ -39,8 +39,8 @@ var catalogs = map[string]string{
 // creation. Only metadata returned by Shelfarr can become a request title.
 func (s *Server) FindTitles(ctx context.Context, req *pluginv1.FindRequestTitlesRequest) (*pluginv1.FindRequestTitlesResponse, error) {
 	format := req.GetMediaType()
-	if !isBook(format) {
-		return nil, status.Error(codes.InvalidArgument, "Shelfarr searches ebooks and audiobooks")
+	if format != audiobook {
+		return nil, status.Error(codes.InvalidArgument, "only audiobooks can be searched for")
 	}
 	found := s.current().books()
 	if found == nil {

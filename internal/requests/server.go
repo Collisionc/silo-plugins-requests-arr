@@ -79,8 +79,8 @@ func (s *Server) Describe(context.Context, *pluginv1.DescribeRequestSystemReques
 		}
 	}
 	if current.books() != nil {
-		out.MediaTypes = append(out.MediaTypes, ebook, audiobook)
-		out.MediaTypeNames = map[string]string{ebook: "Ebooks", audiobook: "Audiobooks"}
+		out.MediaTypes = append(out.MediaTypes, audiobook)
+		out.MediaTypeNames = map[string]string{audiobook: "Audiobooks"}
 	}
 	if len(out.MediaTypes) == 0 {
 		out.MediaTypes = []string{movie, series}

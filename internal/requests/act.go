@@ -49,7 +49,7 @@ func (s *Server) Act(ctx context.Context, req *pluginv1.RequestActionRequest) (*
 func (s *Server) create(ctx context.Context, host Host, req *pluginv1.RequestActionRequest) (*pluginv1.RequestActionResponse, error) {
 	title := req.GetTitle()
 	mediaType := title.GetMediaType()
-	if mediaType != movie && mediaType != series && !isBook(mediaType) {
+	if !requestable(mediaType) {
 		return refuse("unsupported", "This type of title cannot be requested."), nil
 	}
 	current := s.current()

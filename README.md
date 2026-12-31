@@ -1,8 +1,9 @@
 # Sonarr, Radarr & Shelfarr Requests
 
-A Silo plugin (`silo.requests.arr`) for movies, series, ebooks and audiobooks.
+A Silo plugin (`silo.requests.arr`) for movies, series and audiobooks. It
+does not request ebooks.
 
-For books, it has [a page of its own](#request-books-page) in Silo's menu. For
+For books, it has [a page of its own](#request-audiobooks-page) in Silo's menu. For
 Silo's own requests, choose how to use it under **Settings > Requests**.
 
 | Run requests with | What the plugin does | Servers |
@@ -15,11 +16,11 @@ Running requests with the plugin requires a Silo server with
 **Run requests with** in the settings, and books can be requested only on the
 plugin's page. Without rule support, video requests go to the main servers.
 
-## Request books page
+## Request audiobooks page
 
-**Request books** in Silo's menu opens a page to search Shelfarr, request ebooks
-and audiobooks, and follow or cancel your own requests. It works with Silo 0.24
-and later, whatever **Run requests with** says.
+**Request audiobooks** in Silo's menu opens a page to search Shelfarr, request
+audiobooks, and follow or cancel your own requests. It works with Silo 0.24 and
+later, whatever **Run requests with** says.
 
 1. In Shelfarr, create a user token under **Profile > API tokens** with
    `search:read`, `requests:read` and `requests:write`. Prefer a dedicated
@@ -36,12 +37,12 @@ and later, whatever **Run requests with** says.
 Before you let others in:
 
 - **No approvals.** Silo's request permissions, approvals, limits and ratings do
-  not apply to the page. Whoever can use it can request any book that Shelfarr
-  finds. Administrators see all requests in Shelfarr, not in Silo.
-- **Menu.** Silo shows **Request books** to everyone who is signed in, and
+  not apply to the page. Whoever can use it can request any audiobook that
+  Shelfarr finds. Administrators see all requests in Shelfarr, not in Silo.
+- **Menu.** Silo shows **Request audiobooks** to everyone who is signed in, and
   cannot hide it. The page tells those it is not for that they cannot request
-  books. It opens only from the menu: a bookmark stops working after a few
-  minutes.
+  audiobooks. It opens only from the menu: a bookmark stops working after a
+  few minutes.
 - **What others learn.** Shelfarr receives the number of the Silo account and
   the ID of the profile with each request, but no names or email addresses.
   Browsers load the covers straight from the sites Shelfarr names, so those see
@@ -52,7 +53,7 @@ What the page shows:
 - **Downloaded** means Shelfarr has the book. The page does not check Silo's
   libraries. The book appears in Silo after the next scan of a library that
   includes Shelfarr's output folder.
-- **One request for all.** Shelfarr takes one request for each format of a book.
+- **One request for all.** Shelfarr takes one request for each audiobook.
   If somebody else made it, or it was made outside the page, the book shows how
   that request is doing instead of a button.
 - **Your requests** lists what the current profile requested on the page, as
@@ -65,7 +66,7 @@ What the page shows:
 ## Run requests with the plugin
 
 Silo controls permissions, limits and approvals. For books, see
-[Shelfarr setup](#ebooks-and-audiobooks-with-shelfarr). For movies, series and
+[Shelfarr setup](#audiobooks-with-shelfarr). For movies, series and
 specific seasons, the plugin sends requests to Radarr or Sonarr and tracks
 them until they arrive in the library.
 
@@ -113,16 +114,16 @@ right away, minimum availability, series type, season folders, metadata
 language, whole-series monitoring policy, and anime overrides. Turning
 **Monitor movies** off adds movies unmonitored without searching.
 
-### Ebooks and audiobooks with Shelfarr
+### Audiobooks with Shelfarr
 
 You can run Shelfarr alone or alongside the video servers. You need a Silo host
 that implements [request-system search and actions](https://github.com/Silo-Server/silo-server/blob/feat/request-rules/internal/apiv2/request_system.go).
-On other hosts, use the [Request books page](#request-books-page). The built-in
+On other hosts, use the [Request audiobooks page](#request-audiobooks-page). The built-in
 movie and series router cannot send books. A client also needs to expose book
 search, or you can use the server API below.
 
 1. In Shelfarr, create a user token as described for the
-   [Request books page](#request-books-page). The plugin sends no Silo user
+   [Request audiobooks page](#request-audiobooks-page). The plugin sends no Silo user
    names or email addresses.
 2. In Silo, select **Sonarr, Radarr & Shelfarr Requests** under **Settings >
    Requests > Run requests with**. Open **Plugin settings > Shelfarr**.
@@ -130,14 +131,13 @@ search, or you can use the server API below.
    **Check connection** tests the address and every scope the plugin
    needs. It does so with an empty search and an order without a book, which
    Shelfarr refuses, so nothing is searched or ordered. Save to enable
-   **Ebooks** and **Audiobooks**.
-4. Configure Silo permissions for each format. A request covers one format.
-   Request the other separately. Profiles with a rating limit may see no
-   results because Shelfarr does not provide a content rating.
+   **Audiobooks**.
+4. Configure Silo permissions for audiobooks. Profiles with a rating limit may
+   see no results because Shelfarr does not provide a content rating.
 
 On a compatible Silo host, use an authenticated Silo account and profile to
-search with `GET /api/v2/request-system/search?media_type=ebook&query=Dune`.
-Use `audiobook` for audio. Send the chosen result's complete `external_ids`
+search with `GET /api/v2/request-system/search?media_type=audiobook&query=Dune`.
+Send the chosen result's complete `external_ids`
 map and matching `media_type` to `POST /api/v2/request-system/actions` with
 `action_id` and `kind` both set to `create`. Set `preview` to `true` to
 check availability without ordering. For submission, omit `preview` and
@@ -176,7 +176,7 @@ same work IDs. If the book is no longer found, search again.
   or a purchase need that scope, or can be handled in Shelfarr. The plugin
   never changes a request that was made outside Silo.
 - **Cancel.** Canceling in Silo stops tracking and leaves any existing Shelfarr
-  order in place. Only the [Request books page](#request-books-page) cancels in
+  order in place. Only the [Request audiobooks page](#request-audiobooks-page) cancels in
   Shelfarr as well.
 
 ### Rules and more servers

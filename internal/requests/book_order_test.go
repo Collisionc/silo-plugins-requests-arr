@@ -67,7 +67,7 @@ func lost(rw http.ResponseWriter, r *http.Request) bool {
 
 func TestShelfarrOrders(t *testing.T) {
 	w := withBooks(t)
-	title := bookTitle(ebook)
+	title := bookTitle(audiobook)
 	w.host.grants[alice]["request"] = needsAsking
 	id := w.request(alice, title, nil)
 	w.deliver()
@@ -79,23 +79,23 @@ func TestShelfarrOrders(t *testing.T) {
 	w.shows(id, working, "Pending")
 	w.offers(id, actCancel)
 	want := map[string]any{
-		"work_id": duneWork, "source_work_ids": []any{duneWork, "hardcover:312460"}, "book_type": ebook,
+		"work_id": duneWork, "source_work_ids": []any{duneWork, "hardcover:312460"}, "book_type": audiobook,
 		"title": "Dune", "author": "Frank Herbert", "year": 1965., "external_source": "silo",
 	}
 	if got := w.books.Ordered(); !reflect.DeepEqual(got, want) {
 		t.Errorf("ordered %v, want %v", got, want)
 	}
-	if strings.Contains(string(w.record(id).Data), shelfarrtest.Token) || !slices.Equal(w.parts(id), []string{"Ebook: Pending"}) {
+	if strings.Contains(string(w.record(id).Data), shelfarrtest.Token) || !slices.Equal(w.parts(id), []string{"Audiobook: Pending"}) {
 		t.Fatalf("record: %v", w.record(id))
 	}
 	if resp := w.act(bob, &pluginv1.RequestActionRequest{Kind: kindCreate, Title: title}); resp.GetRefused().GetCode() != requestsystem.RefusedRequested {
 		t.Fatalf("duplicate: %v", resp)
 	}
-	audio := w.request(bob, bookTitle(audiobook), nil)
+	other := w.request(bob, emmaTitle(), nil)
 	w.deliver()
-	w.shows(audio, working, "Pending")
-	w.do(bob, kindCancel, audio)
-	w.shows(audio, ended, "Cancelled")
+	w.shows(other, working, "Pending")
+	w.do(bob, kindCancel, other)
+	w.shows(other, ended, "Cancelled")
 	w.restart()
 	for _, step := range []struct{ status, shows string }{
 		{shelfarr.Searching, "Searching"}, {shelfarr.Downloading, "Downloading"}, {shelfarr.Processing, "Finishing download"},
@@ -107,7 +107,7 @@ func TestShelfarrOrders(t *testing.T) {
 	}
 	w.inLibrary(title, present())
 	w.shows(id, done, "Available")
-	w.told("requester available: “Dune” (ebook) is available.")
+	w.told("requester available: “Dune” (audiobook) is available.")
 	if resp := w.act(bob, &pluginv1.RequestActionRequest{Kind: kindCreate, Title: title, Preview: true}); resp.GetRefused().GetCode() != requestsystem.RefusedAvailable {
 		t.Fatalf("already present: %v", resp)
 	}
@@ -155,9 +155,9 @@ func TestShelfarrExistingOrderIsReadOnly(t *testing.T) {
 	w := withBooks(t)
 	w.books.AsAdmin()
 	w.books.Allow(everyScope...)
-	w.books.Put(maria, shelfarr.Pending, duneIn(ebook))
-	w.books.Put(maria, shelfarr.Searching, duneIn(audiobook))
-	id := w.request(alice, bookTitle(ebook), nil)
+	w.books.Put(maria, shelfarr.Pending, duneIn(audiobook))
+	w.books.Put(maria, shelfarr.Searching, duneIn(ebook))
+	id := w.request(alice, bookTitle(audiobook), nil)
 	w.deliver()
 	w.shows(id, working, "Pending")
 	w.books.Set(1, shelfarr.AwaitingPurchase)
@@ -166,7 +166,7 @@ func TestShelfarrExistingOrderIsReadOnly(t *testing.T) {
 	w.do(boss, kindRetry, id)
 	w.deliver()
 	w.shows(id, attention, "Awaiting purchase")
-	w.told("approvers failed: “Dune” (ebook) is only for sale. Shelfarr lists the offers. It was requested there, so Retry cannot change it.")
+	w.told("approvers failed: “Dune” (audiobook) is only for sale. Shelfarr lists the offers. It was requested there, so Retry cannot change it.")
 	w.books.Set(1, shelfarr.Failed)
 	w.pass(time.Minute)
 	w.shows(id, attention, "Download failed")
@@ -186,7 +186,7 @@ func TestShelfarrExistingOrderIsReadOnly(t *testing.T) {
 
 func TestShelfarrRejectedAndAmbiguousWrites(t *testing.T) {
 	// A successful response for the wrong format cannot confirm the order.
-	body := fmt.Sprintf(`{"errors":[%q],"requests":[{"id":4,"status":"completed","book":{"work_id":%q,"book_type":"audiobook"}}]}`, shelfarrtest.Token, duneWork)
+	body := fmt.Sprintf(`{"errors":[%q],"requests":[{"id":4,"status":"completed","book":{"work_id":%q,"book_type":"ebook"}}]}`, shelfarrtest.Token, duneWork)
 	for code, refused := range map[int]bool{
 		http.StatusForbidden: true, http.StatusUnprocessableEntity: true,
 		http.StatusInternalServerError: false, http.StatusRequestTimeout: false, http.StatusCreated: false,
@@ -196,7 +196,7 @@ func TestShelfarrRejectedAndAmbiguousWrites(t *testing.T) {
 			w.books.Intercept(func(rw http.ResponseWriter, r *http.Request) bool {
 				return r.Method == http.MethodPost && replies(code, body)(rw, r)
 			})
-			id := w.request(alice, bookTitle(ebook), nil)
+			id := w.request(alice, bookTitle(audiobook), nil)
 			w.deliver()
 			w.restart()
 			w.pass(2 * whileStuck)
@@ -229,7 +229,7 @@ func TestShelfarrRejectedAndAmbiguousWrites(t *testing.T) {
 func TestShelfarrRetryAndServerChange(t *testing.T) {
 	w := withBooks(t)
 	w.books.Allow(everyScope...)
-	id := w.request(alice, bookTitle(ebook), nil)
+	id := w.request(alice, bookTitle(audiobook), nil)
 	w.deliver()
 	w.books.Change(1, func(r *shelfarrtest.Request) { r.Status, r.Attention = shelfarr.NotFound, true })
 	w.pass(5 * time.Minute)
@@ -245,7 +245,7 @@ func TestShelfarrRetryAndServerChange(t *testing.T) {
 	w.configure(func(s settings) { s[bookServer].URL = other.URL })
 	w.pass(48 * time.Hour)
 	w.shows(id, attention, "Needs attention")
-	w.told("approvers failed: “Dune” (ebook) needs attention: The Shelfarr server changed and does not have it. Retry orders it there.")
+	w.told("approvers failed: “Dune” (audiobook) needs attention: The Shelfarr server changed and does not have it. Retry orders it there.")
 	w.has("silo pending")
 	if n := len(other.Requests()); n != 0 {
 		t.Fatalf("%d orders at the other server without anyone asking", n)
@@ -260,7 +260,7 @@ func TestShelfarrRetryAndServerChange(t *testing.T) {
 
 func TestShelfarrHonorsLibraryAndAccess(t *testing.T) {
 	w := withBooks(t)
-	title := bookTitle(ebook)
+	title := bookTitle(audiobook)
 	for _, req := range []*pluginv1.RequestActionRequest{
 		{Kind: kindCreate, Title: title, Seasons: []int32{1}},
 		{Kind: kindCreate, Title: title, Values: values(fieldVersions, uhd)},
@@ -280,7 +280,7 @@ func TestShelfarrHonorsLibraryAndAccess(t *testing.T) {
 	w.inLibrary(title, present())
 	w.shows(id, done, "Available")
 
-	id = w.request(bob, bookTitle(audiobook), nil)
+	id = w.request(bob, emmaTitle(), nil)
 	w.host.grants[bob]["request"] = off
 	w.deliver()
 	w.shows(id, ended, "Stopped")
@@ -291,26 +291,26 @@ func TestShelfarrHonorsLibraryAndAccess(t *testing.T) {
 // edition. Then nothing says that it is there, and it is over all the same.
 func TestBookSiloDoesNotRecognize(t *testing.T) {
 	w := withBooks(t)
-	id := w.request(alice, bookTitle(ebook), nil)
+	id := w.request(alice, bookTitle(audiobook), nil)
 	w.deliver()
 	w.books.Set(1, shelfarr.Completed)
 	w.pass(time.Minute)
 	w.shows(id, working, "Downloaded")
 	asked := w.books.Count(shelfarrtest.Get)
-	w.inLibrary(&pluginv1.RequestTitle{MediaType: ebook, ExternalIds: map[string]string{"openlibrary": "OL7353617M"}}, present())
+	w.inLibrary(&pluginv1.RequestTitle{MediaType: audiobook, ExternalIds: map[string]string{"openlibrary": "OL7353617M"}}, present())
 	w.pass(scanPatience)
 	w.shows(id, done, "Downloaded")
 	if got := w.record(id); got.Detail != "Silo did not recognize it in the library. It may be there as another edition." || got.DueAt != nil {
 		t.Errorf("detail %q, due %v", got.Detail, got.DueAt)
 	}
 	w.offers(id)
-	w.toldOnly("requester other: “Dune” (ebook) was downloaded. Silo did not recognize it in the library. It may be there as another edition.")
+	w.toldOnly("requester other: “Dune” (audiobook) was downloaded. Silo did not recognize it in the library. It may be there as another edition.")
 	if got := w.books.Count(shelfarrtest.Get); got != asked {
 		t.Errorf("Shelfarr was asked %d more times about a book it is done with", got-asked)
 	}
 
 	// Asked for again, it is not downloaded again.
-	again := w.request(bob, bookTitle(ebook), nil)
+	again := w.request(bob, bookTitle(audiobook), nil)
 	w.deliver()
 	w.shows(again, working, "Downloaded")
 	w.has("silo completed")
@@ -319,43 +319,43 @@ func TestBookSiloDoesNotRecognize(t *testing.T) {
 	// to someone who cannot open the library.
 	w.host.hidden[alice] = true
 	shown := w.parts(id)
-	w.inLibrary(bookTitle(ebook), present())
+	w.inLibrary(bookTitle(audiobook), present())
 	w.shows(id, done, "Downloaded")
 	if got := w.parts(id); !slices.Equal(got, shown) || len(w.host.told) != 2 {
 		t.Errorf("it shows %q instead of %q, and people were told %q", got, shown, w.host.told)
 	}
 	w.shows(again, done, "Available")
 	w.host.hidden[alice] = false
-	w.inLibrary(bookTitle(ebook), present())
+	w.inLibrary(bookTitle(audiobook), present())
 	w.shows(id, done, "Available")
-	w.told("requester available: “Dune” (ebook) is available.")
-	w.inLibrary(bookTitle(ebook), &pluginv1.LibraryTitleFacts{})
+	w.told("requester available: “Dune” (audiobook) is available.")
+	w.inLibrary(bookTitle(audiobook), &pluginv1.LibraryTitleFacts{})
 	w.shows(id, removed, "Removed")
 }
 
 // Some servers do not look for books in their libraries at all.
 func TestBookInALibrarySiloDoesNotSearch(t *testing.T) {
 	w := withBooks(t)
-	w.inLibrary(bookTitle(ebook), &pluginv1.LibraryTitleFacts{Untracked: true})
-	id := w.request(alice, bookTitle(ebook), nil)
+	w.inLibrary(bookTitle(audiobook), &pluginv1.LibraryTitleFacts{Untracked: true})
+	id := w.request(alice, bookTitle(audiobook), nil)
 	w.deliver()
 	w.shows(id, working, "Pending")
 	w.books.Set(1, shelfarr.Completed)
 	w.pass(time.Minute)
 	w.shows(id, done, "Available")
-	w.toldOnly("requester available: “Dune” (ebook) is available.")
+	w.toldOnly("requester available: “Dune” (audiobook) is available.")
 }
 
 func TestBookShelfarrHasAlready(t *testing.T) {
 	w := withBooks(t)
-	w.books.Own(duneIn(ebook, "hardcover:312460"))
-	id := w.request(alice, bookTitle(ebook), nil)
+	w.books.Own(duneIn(audiobook, "hardcover:312460"))
+	id := w.request(alice, bookTitle(audiobook), nil)
 	w.deliver()
 	w.shows(id, working, "Downloaded")
 	w.has()
-	w.inLibrary(bookTitle(ebook), present())
+	w.inLibrary(bookTitle(audiobook), present())
 	w.shows(id, done, "Available")
-	w.toldOnly("requester available: “Dune” (ebook) is available.")
+	w.toldOnly("requester available: “Dune” (audiobook) is available.")
 }
 
 // The token of a user does not see what others requested. Shelfarr takes no
@@ -371,8 +371,8 @@ func TestBookSomebodyElseOrdered(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			w := withBooks(t)
-			w.books.Put(maria, shelfarr.Downloading, duneIn(ebook))
-			id := w.request(alice, bookTitle(ebook), nil)
+			w.books.Put(maria, shelfarr.Downloading, duneIn(audiobook))
+			id := w.request(alice, bookTitle(audiobook), nil)
 			w.deliver()
 			w.shows(id, working, "Already requested")
 			if got := w.record(id).Detail; got != "The book server is working on another request for this book." {
@@ -380,7 +380,7 @@ func TestBookSomebodyElseOrdered(t *testing.T) {
 			}
 			w.offers(id, actCancel)
 			for range 10 {
-				w.inLibrary(bookTitle(ebook), &pluginv1.LibraryTitleFacts{}) // news that change nothing
+				w.inLibrary(bookTitle(audiobook), &pluginv1.LibraryTitleFacts{}) // news that change nothing
 			}
 			w.pass(24 * time.Hour)
 			w.shows(id, working, "Already requested")
@@ -401,7 +401,7 @@ func TestBookSomebodyElseOrdered(t *testing.T) {
 func TestBookGoesByAnotherID(t *testing.T) {
 	t.Run("in the answer to the order", func(t *testing.T) {
 		w := withBooks(t)
-		id := w.request(alice, bookTitle(ebook), nil)
+		id := w.request(alice, bookTitle(audiobook), nil)
 		w.deliver()
 		w.shows(id, working, "Pending")
 		w.books.Set(1, shelfarr.Downloading)
@@ -410,8 +410,8 @@ func TestBookGoesByAnotherID(t *testing.T) {
 	})
 	t.Run("that Silo never heard of", func(t *testing.T) {
 		w := withBooks(t)
-		w.books.Put(us, shelfarr.Failed, duneIn(ebook, duneWork, "google_books:B1hSG45JCX4C"))
-		title := bookTitle(ebook)
+		w.books.Put(us, shelfarr.Failed, duneIn(audiobook, duneWork, "google_books:B1hSG45JCX4C"))
+		title := bookTitle(audiobook)
 		delete(title.ExternalIds, "hardcover")
 		id := w.request(alice, title, nil)
 		w.deliver()
@@ -430,7 +430,7 @@ func TestBookGoesByAnotherID(t *testing.T) {
 	})
 	t.Run("after a while", func(t *testing.T) {
 		w := withBooks(t)
-		title := bookTitle(ebook)
+		title := bookTitle(audiobook)
 		delete(title.ExternalIds, "hardcover")
 		id := w.request(alice, title, nil)
 		w.deliver()
@@ -442,8 +442,8 @@ func TestBookGoesByAnotherID(t *testing.T) {
 	})
 	t.Run("in a request that is there", func(t *testing.T) {
 		w := withBooks(t)
-		w.books.Put(us, shelfarr.Downloading, duneIn(ebook, "hardcover:312460"))
-		id := w.request(alice, bookTitle(ebook), nil)
+		w.books.Put(us, shelfarr.Downloading, duneIn(audiobook, "hardcover:312460"))
+		id := w.request(alice, bookTitle(audiobook), nil)
 		w.deliver()
 		w.shows(id, working, "Downloading")
 		if n := w.books.Count(shelfarrtest.Order); n != 0 {
@@ -452,8 +452,8 @@ func TestBookGoesByAnotherID(t *testing.T) {
 	})
 	t.Run("in a request nobody can tell is for it", func(t *testing.T) {
 		w := withBooks(t)
-		w.books.Put(us, shelfarr.Downloading, duneIn(ebook, duneWork, "google_books:B1hSG45JCX4C"))
-		title := bookTitle(ebook)
+		w.books.Put(us, shelfarr.Downloading, duneIn(audiobook, duneWork, "google_books:B1hSG45JCX4C"))
+		title := bookTitle(audiobook)
 		delete(title.ExternalIds, "hardcover")
 		id := w.request(alice, title, nil)
 		w.deliver()
@@ -466,7 +466,7 @@ func TestBookGoesByAnotherID(t *testing.T) {
 	t.Run("in the order whose answer was lost", func(t *testing.T) {
 		w := withBooks(t)
 		w.books.Applied(func(string) bool { return false })
-		id := w.request(alice, bookTitle(ebook), nil)
+		id := w.request(alice, bookTitle(audiobook), nil)
 		w.pass(settleTime)
 		w.shows(id, working, "Pending")
 		w.has("silo pending")
@@ -505,7 +505,7 @@ func TestRefusedBookOrder(t *testing.T) {
 		"another reason": {
 			func(w *world) {
 				w.books.Intercept(func(rw http.ResponseWriter, r *http.Request) bool {
-					return r.Method == http.MethodPost && replies(422, `{"errors":["Dune Ebook: No."]}`)(rw, r)
+					return r.Method == http.MethodPost && replies(422, `{"errors":["Dune Audiobook: No."]}`)(rw, r)
 				})
 			}, repair, notPlaced, "was rejected by Shelfarr: it answered with HTTP 422.",
 		},
@@ -513,7 +513,7 @@ func TestRefusedBookOrder(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			w := withBooks(t)
 			test.prepare(w)
-			id := w.request(alice, bookTitle(ebook), nil)
+			id := w.request(alice, bookTitle(audiobook), nil)
 			w.deliver()
 			w.shows(id, attention, "Needs attention")
 			if got := w.record(id).Reason; got != test.reason {
@@ -521,7 +521,7 @@ func TestRefusedBookOrder(t *testing.T) {
 			}
 			w.offers(id, actRetry, actCancel)
 			w.pass(3 * whileStuck)
-			w.toldOnly("approvers failed: “Dune” (ebook) " + test.trouble)
+			w.toldOnly("approvers failed: “Dune” (audiobook) " + test.trouble)
 			w.has()
 			test.repair(w)
 			w.pass(4 * whileStuck)
@@ -532,10 +532,10 @@ func TestRefusedBookOrder(t *testing.T) {
 	t.Run("the token of nobody", func(t *testing.T) {
 		w := withBooks(t)
 		w.books.AsNobody()
-		id := w.request(alice, bookTitle(ebook), nil)
+		id := w.request(alice, bookTitle(audiobook), nil)
 		w.deliver()
 		w.shows(id, attention, "Needs attention")
-		w.toldOnly("approvers failed: “Dune” (ebook) was rejected by Shelfarr: the token belongs to no user. Create one under Profile > API tokens.")
+		w.toldOnly("approvers failed: “Dune” (audiobook) was rejected by Shelfarr: the token belongs to no user. Create one under Profile > API tokens.")
 	})
 }
 
@@ -562,7 +562,7 @@ func TestLostBookOrder(t *testing.T) {
 			w := withBooks(t)
 			var had []string
 			if test.older != "" {
-				w.books.Put(us, test.older, duneIn(ebook))
+				w.books.Put(us, test.older, duneIn(audiobook))
 				had = append(had, us+" "+test.older)
 			}
 			if test.arrives {
@@ -570,7 +570,7 @@ func TestLostBookOrder(t *testing.T) {
 			} else {
 				w.books.Intercept(lost)
 			}
-			id := w.request(alice, bookTitle(ebook), nil)
+			id := w.request(alice, bookTitle(audiobook), nil)
 			w.deliver()
 			w.shows(id, working, "Confirming request")
 			w.books.Applied(nil)
@@ -605,7 +605,7 @@ func TestLostBookOrder(t *testing.T) {
 // until it gives up and asks for attention.
 func TestBookIsNotFoundYet(t *testing.T) {
 	w := withBooks(t)
-	id := w.request(alice, bookTitle(ebook), nil)
+	id := w.request(alice, bookTitle(audiobook), nil)
 	w.deliver()
 	w.books.Set(1, shelfarr.NotFound)
 	w.pass(time.Minute)
@@ -625,7 +625,7 @@ func TestBookIsNotFoundYet(t *testing.T) {
 
 	// Whoever asks for it next gets the same request.
 	w.do(alice, kindCancel, id)
-	again := w.request(bob, bookTitle(ebook), nil)
+	again := w.request(bob, bookTitle(audiobook), nil)
 	w.deliver()
 	w.shows(again, working, "No release found yet")
 	w.toldOnly()
@@ -634,7 +634,7 @@ func TestBookIsNotFoundYet(t *testing.T) {
 	w.books.Change(1, func(r *shelfarrtest.Request) { r.Attention = true })
 	w.pass(time.Hour)
 	w.shows(again, attention, "No release found")
-	w.toldOnly("approvers failed: “Dune” (ebook) was not found, and Shelfarr has stopped searching.")
+	w.toldOnly("approvers failed: “Dune” (audiobook) was not found, and Shelfarr has stopped searching.")
 	w.offers(again, actRetry, actCancel)
 }
 
@@ -645,12 +645,12 @@ func TestShelfarrIsDown(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			w := withBooks(t)
 			w.books.Intercept(intercept)
-			id := w.request(alice, bookTitle(ebook), nil)
+			id := w.request(alice, bookTitle(audiobook), nil)
 			w.pass(5 * time.Minute)
 			w.shows(id, waiting, "Waiting for server")
 			w.toldOnly()
 			w.pass(3 * time.Hour)
-			if len(w.host.told) != 1 || !strings.HasPrefix(w.host.told[0], "approvers failed: “Dune” (ebook) is still waiting to be sent: Shelfarr ") {
+			if len(w.host.told) != 1 || !strings.HasPrefix(w.host.told[0], "approvers failed: “Dune” (audiobook) is still waiting to be sent: Shelfarr ") {
 				t.Errorf("told %q, want one message about the outage", w.host.told)
 			}
 			w.books.Intercept(nil)
@@ -686,7 +686,7 @@ func TestShelfarrThatIsDownIsAskedOnce(t *testing.T) {
 			w := withBooks(t)
 			const books = 5 * parallel
 			for i := range books {
-				title := bookTitle(ebook)
+				title := bookTitle(audiobook)
 				title.ExternalIds = map[string]string{bookServer: fmt.Sprintf("openlibrary:OL%dW", i+1)}
 				w.request(alice, title, nil)
 			}
@@ -734,7 +734,7 @@ func TestRetryBook(t *testing.T) {
 		"it was ordered anew in Shelfarr": {
 			false, func(w *world) {
 				w.books.Set(1, shelfarr.Failed)
-				w.books.Put(us, shelfarr.Searching, duneIn(ebook))
+				w.books.Put(us, shelfarr.Searching, duneIn(audiobook))
 			}, "Download failed", "could not be downloaded by Shelfarr.", "Searching", []string{"silo failed", "silo searching"},
 		},
 	} {
@@ -743,14 +743,14 @@ func TestRetryBook(t *testing.T) {
 			if test.admin {
 				w.books.Allow(everyScope...)
 			}
-			id := w.request(alice, bookTitle(ebook), nil)
+			id := w.request(alice, bookTitle(audiobook), nil)
 			w.deliver()
 			test.happens(w)
 			w.pass(time.Minute)
 			w.shows(id, attention, test.shows)
 			w.offers(id, actRetry, actCancel)
 			w.pass(24 * time.Hour)
-			w.toldOnly("approvers failed: “Dune” (ebook) " + test.told)
+			w.toldOnly("approvers failed: “Dune” (audiobook) " + test.told)
 			writes := w.changes()
 			w.do(boss, kindRetry, id)
 			w.restart()
@@ -775,7 +775,7 @@ func TestRetryBook(t *testing.T) {
 	for name, state := range map[string]func(w *world){"is for sale": set(shelfarr.AwaitingPurchase, false), "needs a choice": set(shelfarr.Searching, true)} {
 		t.Run("one that "+name, func(t *testing.T) {
 			w := withBooks(t)
-			id := w.request(alice, bookTitle(ebook), nil)
+			id := w.request(alice, bookTitle(audiobook), nil)
 			w.deliver()
 			state(w)
 			w.pass(time.Minute)
@@ -798,7 +798,7 @@ func TestRetryBook(t *testing.T) {
 	t.Run("it goes on by itself in the meantime", func(t *testing.T) {
 		w := withBooks(t)
 		w.books.Allow(everyScope...)
-		id := w.request(alice, bookTitle(ebook), nil)
+		id := w.request(alice, bookTitle(audiobook), nil)
 		w.deliver()
 		w.books.Set(1, shelfarr.Failed)
 		w.pass(time.Minute)
@@ -813,7 +813,7 @@ func TestRetryBook(t *testing.T) {
 	t.Run("it changes just before", func(t *testing.T) {
 		w := withBooks(t)
 		w.books.Allow(everyScope...)
-		id := w.request(alice, bookTitle(ebook), nil)
+		id := w.request(alice, bookTitle(audiobook), nil)
 		w.deliver()
 		w.books.Set(1, shelfarr.Failed)
 		w.pass(time.Minute)
@@ -833,7 +833,7 @@ func TestRetryBook(t *testing.T) {
 	t.Run("the answer to it is lost", func(t *testing.T) {
 		w := withBooks(t)
 		w.books.Allow(everyScope...)
-		id := w.request(alice, bookTitle(ebook), nil)
+		id := w.request(alice, bookTitle(audiobook), nil)
 		w.deliver()
 		w.books.Set(1, shelfarr.Failed)
 		w.pass(time.Minute)
@@ -849,11 +849,11 @@ func TestRetryBook(t *testing.T) {
 	})
 	t.Run("a request that was cancelled and made again", func(t *testing.T) {
 		w := withBooks(t)
-		w.do(alice, kindCancel, w.request(alice, bookTitle(ebook), nil))
-		first := w.request(alice, bookTitle(ebook), nil)
+		w.do(alice, kindCancel, w.request(alice, bookTitle(audiobook), nil))
+		first := w.request(alice, bookTitle(audiobook), nil)
 		w.deliver()
 		w.do(alice, kindCancel, first)
-		id := w.request(bob, bookTitle(ebook), nil)
+		id := w.request(bob, bookTitle(audiobook), nil)
 		w.deliver()
 		w.shows(id, working, "Pending")
 		w.has("silo pending")
@@ -870,7 +870,7 @@ func TestRetryBook(t *testing.T) {
 		wrong := shelfarrtest.New(t, w.clock.now)
 		wrong.Allow(shelfarr.ScopeRead)
 		w.configure(func(s settings) { s[bookServer].URL = wrong.URL })
-		id := w.request(alice, bookTitle(ebook), nil)
+		id := w.request(alice, bookTitle(audiobook), nil)
 		w.deliver()
 		w.shows(id, attention, "Needs attention")
 		w.configure(func(s settings) { s[bookServer].URL = w.books.URL })
@@ -884,7 +884,7 @@ func TestRetryBook(t *testing.T) {
 func TestShelfarrAddressChanges(t *testing.T) {
 	ordered := func(t *testing.T) (*world, string) {
 		w := withBooks(t)
-		id := w.request(alice, bookTitle(ebook), nil)
+		id := w.request(alice, bookTitle(audiobook), nil)
 		w.deliver()
 		return w, id
 	}
@@ -916,17 +916,17 @@ func TestShelfarrAddressChanges(t *testing.T) {
 		w, id := ordered(t)
 		w.clock.add(time.Second)
 		other := shelfarrtest.New(t, w.clock.now, duneBook)
-		other.Put(us, shelfarr.Failed, duneIn(ebook))
+		other.Put(us, shelfarr.Failed, duneIn(audiobook))
 		w.configure(func(s settings) { s[bookServer].URL = other.URL })
 		w.pass(time.Hour)
 		w.shows(id, attention, "Needs attention")
-		w.told("approvers failed: “Dune” (ebook) needs attention: The Shelfarr server changed and does not have it. Retry orders it there.")
+		w.told("approvers failed: “Dune” (audiobook) needs attention: The Shelfarr server changed and does not have it. Retry orders it there.")
 	})
 	t.Run("another server that is at it", func(t *testing.T) {
 		w, id := ordered(t)
 		other := shelfarrtest.New(t, w.clock.now, duneBook)
-		other.Put(us, shelfarr.Downloading, duneIn(audiobook))
-		other.Put(us, shelfarr.Searching, duneIn(ebook))
+		other.Put(us, shelfarr.Downloading, duneIn(ebook))
+		other.Put(us, shelfarr.Searching, duneIn(audiobook))
 		w.configure(func(s settings) { s[bookServer].URL = other.URL })
 		w.pass(time.Hour)
 		w.shows(id, working, "Searching")
@@ -935,10 +935,10 @@ func TestShelfarrAddressChanges(t *testing.T) {
 	t.Run("after an order that nobody confirmed", func(t *testing.T) {
 		w := withBooks(t)
 		w.books.Intercept(lost)
-		id := w.request(alice, bookTitle(ebook), nil)
+		id := w.request(alice, bookTitle(audiobook), nil)
 		w.deliver()
 		other := shelfarrtest.New(t, w.clock.now, duneBook)
-		other.Put(us, shelfarr.Failed, duneIn(ebook)) // it is not that order
+		other.Put(us, shelfarr.Failed, duneIn(audiobook)) // it is not that order
 		w.configure(func(s settings) { s[bookServer].URL = other.URL })
 		w.pass(time.Hour)
 		w.shows(id, attention, "Needs attention")
@@ -954,7 +954,7 @@ func TestShelfarrAddressChanges(t *testing.T) {
 		w.configure(func(s settings) { delete(s, bookServer) })
 		w.pass(time.Hour)
 		w.shows(id, attention, "Needs attention")
-		w.toldOnly("approvers failed: “Dune” (ebook) needs attention: No Shelfarr server is set up.")
+		w.toldOnly("approvers failed: “Dune” (audiobook) needs attention: No Shelfarr server is set up.")
 		w.configure(func(s settings) { s[bookServer] = &service{URL: w.books.URL, APIKey: shelfarrtest.Token} })
 		w.pass(whileStuck)
 		w.shows(id, working, "Pending")
@@ -966,10 +966,10 @@ func TestShelfarrAddressChanges(t *testing.T) {
 // was made.
 func TestBookOrderOfTheFirstVersion(t *testing.T) {
 	w := withBooks(t)
-	w.books.Put(us, shelfarr.Searching, duneIn(ebook, duneWork))
-	id := w.request(alice, bookTitle(ebook), nil)
+	w.books.Put(us, shelfarr.Searching, duneIn(audiobook, duneWork))
+	id := w.request(alice, bookTitle(audiobook), nil)
 	w.host.mu.Lock()
-	w.host.records[id].Data = fmt.Appendf(nil, `{"v":1,"orders":[{"version":"ebook","server":%q,"note":{"entry":1},"book_created":true,"retry_book":true,
+	w.host.records[id].Data = fmt.Appendf(nil, `{"v":1,"orders":[{"version":"audiobook","server":%q,"note":{"entry":1},"book_created":true,"retry_book":true,
 		"parts":[{"season":-1,"view":{"phase":2,"label":"Searching"}}]}]}`, w.books.URL)
 	w.host.mu.Unlock()
 	w.deliver()
@@ -982,6 +982,23 @@ func TestBookOrderOfTheFirstVersion(t *testing.T) {
 	w.has("silo failed", "silo pending")
 }
 
+// An ebook that was ordered when that was possible is followed to its end.
+func TestEarlierEbookIsStillFollowed(t *testing.T) {
+	w := withBooks(t)
+	w.books.Put(us, shelfarr.Downloading, duneIn(ebook, duneWork))
+	id := w.request(alice, bookTitle(audiobook), nil)
+	w.host.mu.Lock()
+	w.host.records[id].Title = bookTitle(ebook)
+	w.host.records[id].Data = fmt.Appendf(nil, `{"v":1,"orders":[{"version":"ebook","server":%q,"note":{"entry":1},
+		"parts":[{"season":-1,"view":{"phase":2,"label":"Searching"}}]}]}`, w.books.URL)
+	w.host.mu.Unlock()
+	w.deliver()
+	w.shows(id, working, "Downloading")
+	w.inLibrary(bookTitle(ebook), present())
+	w.shows(id, done, "Available")
+	w.has("silo downloading")
+}
+
 // The log says what went wrong, and neither where nor what was searched for.
 func TestLogsNameNoBookServer(t *testing.T) {
 	var out bytes.Buffer
@@ -991,18 +1008,18 @@ func TestLogsNameNoBookServer(t *testing.T) {
 
 	w := withBooks(t)
 	address := strings.TrimPrefix(w.books.URL, "http://")
-	w.request(alice, bookTitle(ebook), nil)
+	w.request(alice, bookTitle(audiobook), nil)
 	w.books.Intercept(lost)
 	w.deliver()
 	w.books.Intercept(func(rw http.ResponseWriter, r *http.Request) bool {
 		return r.Method == http.MethodPost && replies(422, `{"errors":["Maria: `+shelfarrtest.Token+`"]}`)(rw, r)
 	})
-	w.request(alice, bookTitle(audiobook), nil)
+	w.request(alice, emmaTitle(), nil)
 	w.deliver()
 	w.books.Intercept(down)
 	w.pass(settleTime)
 	w.check(t, bookServer, map[string]any{"url": w.books.URL, "api_key": shelfarrtest.Token}, false)
-	_, _ = w.plugin.FindTitles(t.Context(), &pluginv1.FindRequestTitlesRequest{MediaType: ebook, By: &pluginv1.FindRequestTitlesRequest_Query{Query: "secret words"}})
+	_, _ = w.plugin.FindTitles(t.Context(), &pluginv1.FindRequestTitlesRequest{MediaType: audiobook, By: &pluginv1.FindRequestTitlesRequest_Query{Query: "secret words"}})
 
 	for _, line := range []string{"the outcome of a change is unknown", "Shelfarr refused an order", "reading from Shelfarr failed", "a connection test failed", "a book search failed"} {
 		if !strings.Contains(out.String(), line) {
@@ -1022,7 +1039,7 @@ func TestCrashAtEveryPointOfABookOrder(t *testing.T) {
 	retried := func(scopes ...string) func(w *world) string {
 		return func(w *world) string {
 			w.books.Allow(scopes...)
-			id := w.request(alice, bookTitle(ebook), nil)
+			id := w.request(alice, bookTitle(audiobook), nil)
 			w.deliver()
 			w.books.Set(1, shelfarr.Failed)
 			w.pass(time.Minute)
@@ -1034,7 +1051,7 @@ func TestCrashAtEveryPointOfABookOrder(t *testing.T) {
 		prepare func(w *world) string
 		want    []string
 	}{
-		"new":             {func(w *world) string { return w.request(alice, bookTitle(ebook), nil) }, []string{"silo pending"}},
+		"new":             {func(w *world) string { return w.request(alice, bookTitle(audiobook), nil) }, []string{"silo pending"}},
 		"ordered anew":    {retried(shelfarr.ScopeRead, shelfarr.ScopeWrite), []string{"silo failed", "silo pending"}},
 		"retried by them": {retried(everyScope...), []string{"silo pending"}},
 	} {
@@ -1072,7 +1089,7 @@ func TestCrashAtEveryPointOfABookOrder(t *testing.T) {
 func TestTwoProcessesOnOneBook(t *testing.T) {
 	for range 20 {
 		w := withBooks(t)
-		id := w.request(alice, bookTitle(ebook), nil)
+		id := w.request(alice, bookTitle(audiobook), nil)
 		other := New(func() Host { return w.host })
 		other.now = w.clock.now
 		other.settings.Store(&w.config)
@@ -1099,7 +1116,7 @@ func TestTwoProcessesOnOneBook(t *testing.T) {
 // the permission can be gone by then.
 func TestPermissionChangesBeforeABookIsOrderedAnew(t *testing.T) {
 	w := withBooks(t)
-	id := w.request(alice, bookTitle(ebook), nil)
+	id := w.request(alice, bookTitle(audiobook), nil)
 	w.deliver()
 	w.books.Set(1, shelfarr.Failed)
 	w.pass(time.Minute)

@@ -49,7 +49,7 @@ var (
 	pageTemplate = template.Must(template.New("page").Parse(pageHTML))
 )
 
-// BooksPage is a page in Silo's menu to search Shelfarr and to request books
+// BooksPage is a page in Silo's menu to search Shelfarr and to request audiobooks
 // from it (http_routes.v1). It does not need a Silo that runs requests with a
 // plugin. That is also why Silo's approvals, limits and ratings do not apply
 // here: the settings say who can use it.
@@ -89,7 +89,7 @@ func (b *BooksPage) Handle(ctx context.Context, req *pluginv1.HandleHTTPRequest)
 	case server == nil && viewer.Admin:
 		closed = "Shelfarr is not set up yet. Add its address and API token in the settings of the plugin “Sonarr, Radarr & Shelfarr Requests”."
 	case server == nil || !known || !server.admits(viewer):
-		closed = "You cannot request books here. An administrator can change that."
+		closed = "You cannot request audiobooks here. An administrator can change that."
 	}
 
 	call := req.GetMethod() + " " + req.GetPath()
@@ -262,24 +262,20 @@ func (v visit) search(ctx context.Context, query string) *pluginv1.HandleHTTPRes
 		if slices.ContainsFunc(out, func(b foundBook) bool { return b.Works[0] == book.WorkID }) {
 			continue
 		}
-		found := foundBook{Works: book.WorkIDs()}
-		for _, format := range []string{ebook, audiobook} {
-			match := bookMatch(book, format, nil)
-			if match == nil {
-				continue
-			}
-			title := match.GetTitle()
-			found.Title, found.Author, found.Year, found.Cover = title.GetName(), title.GetCreator(), title.GetYear(), match.GetImageUrl()
-			one := foundFormat{Name: versionName(format), Order: v.seal(bookOrder(title))}
-			if i := slices.IndexFunc(requests, func(r shelfarr.Request) bool { return r.Is(found.Works, format) && !r.Dead() }); i >= 0 {
-				state := v.state(requests[i])
-				one.State = &state
-			}
-			found.Formats = append(found.Formats, one)
+		match := bookMatch(book, audiobook, nil)
+		if match == nil {
+			continue
 		}
-		if len(found.Formats) > 0 {
-			out = append(out, found)
+		title, works := match.GetTitle(), book.WorkIDs()
+		format := foundFormat{Name: versionName(audiobook), Order: v.seal(bookOrder(title))}
+		if i := slices.IndexFunc(requests, func(r shelfarr.Request) bool { return r.Is(works, audiobook) && !r.Dead() }); i >= 0 {
+			state := v.state(requests[i])
+			format.State = &state
 		}
+		out = append(out, foundBook{
+			Title: title.GetName(), Author: title.GetCreator(), Year: title.GetYear(), Cover: match.GetImageUrl(),
+			Works: works, Formats: []foundFormat{format},
+		})
 	}
 	return pageAnswer(http.StatusOK, map[string]any{"books": out})
 }
@@ -324,7 +320,7 @@ func (v visit) state(r shelfarr.Request) bookState {
 	return out
 }
 
-// order requests a format of a book that was found.
+// order requests a book that was found.
 func (v visit) order(ctx context.Context, req *pluginv1.HandleHTTPRequest) *pluginv1.HandleHTTPResponse {
 	var sent struct {
 		Order string `json:"order"`
@@ -333,7 +329,7 @@ func (v visit) order(ctx context.Context, req *pluginv1.HandleHTTPRequest) *plug
 	if ok {
 		order, ok = v.unseal(sent.Order)
 	}
-	if !ok {
+	if !ok || order.Type != audiobook {
 		return pageProblem(http.StatusBadRequest, "This search is out of date. Search again.")
 	}
 	order.For = v.person

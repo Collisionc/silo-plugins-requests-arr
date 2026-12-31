@@ -38,6 +38,15 @@ func bookTitle(format string) *pluginv1.RequestTitle {
 	}}
 }
 
+// emmaBook is another book, and emmaTitle is it as Silo keeps it.
+var emmaBook = shelfarrtest.Result{IDs: []string{"hardcover:2"}, Title: "Emma", Author: "Jane Austen", Year: 1815}
+
+func emmaTitle() *pluginv1.RequestTitle {
+	return &pluginv1.RequestTitle{MediaType: audiobook, Name: "Emma", Creator: "Jane Austen", Year: 1815, ExternalIds: map[string]string{
+		"shelfarr": "hardcover:2", "shelfarr_lookup": "hardcover:2|Emma|Jane Austen", "hardcover": "2",
+	}}
+}
+
 // withBooks starts a plugin with all services and a Shelfarr, whose catalogs
 // know duneBook unless the test names others.
 func withBooks(t testing.TB, catalog ...shelfarrtest.Result) *world {
@@ -112,7 +121,7 @@ func TestShelfarrConfiguration(t *testing.T) {
 		t.Fatal("accepted missing token")
 	}
 	mixed, err := w.plugin.Describe(t.Context(), nil)
-	if err != nil || !slices.Equal(mixed.GetMediaTypes(), []string{movie, series, ebook, audiobook}) ||
+	if err != nil || !slices.Equal(mixed.GetMediaTypes(), []string{movie, series, audiobook}) ||
 		!slices.Equal(mixed.GetPermissions()[0].GetMediaTypes(), []string{movie, series}) {
 		t.Fatalf("mixed services: %v %v", mixed, err)
 	}
@@ -120,24 +129,24 @@ func TestShelfarrConfiguration(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := w.plugin.Describe(t.Context(), nil)
-	if err != nil || !got.Ready || !slices.Equal(got.MediaTypes, []string{ebook, audiobook}) || len(got.Permissions) != 0 {
+	if err != nil || !got.Ready || !slices.Equal(got.MediaTypes, []string{audiobook}) || len(got.Permissions) != 0 {
 		t.Fatalf("books alone: %v %v", got, err)
 	}
 	if err := requestsystem.ValidateDescription(got); err != nil {
 		t.Fatal(err)
 	}
-	form, err := w.plugin.RuleForm(t.Context(), &pluginv1.RequestRuleFormRequest{MediaType: ebook, BeforeSave: true})
+	form, err := w.plugin.RuleForm(t.Context(), &pluginv1.RequestRuleFormRequest{MediaType: audiobook, BeforeSave: true})
 	if err != nil || requestsystem.ValidateRuleForm(form) != nil || len(form.GetFieldErrors()) == 0 {
 		t.Fatalf("book rule: %v %v", form, err)
 	}
-	preview, err := w.plugin.DescribeRules(t.Context(), &pluginv1.DescribeRequestRulesRequest{MediaType: audiobook})
+	preview, err := w.plugin.DescribeRules(t.Context(), &pluginv1.DescribeRequestRulesRequest{MediaType: ebook})
 	if err != nil || requestsystem.ValidateRuleDescriptions(0, preview) != nil || preview.Outcomes[0].Detail != "Shelfarr" {
 		t.Fatalf("book rule preview: %v %v", preview, err)
 	}
 	if err := w.plugin.Configure(t.Context(), nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := w.plugin.FindTitles(t.Context(), &pluginv1.FindRequestTitlesRequest{MediaType: ebook}); status.Code(err) != codes.FailedPrecondition {
+	if _, err := w.plugin.FindTitles(t.Context(), &pluginv1.FindRequestTitlesRequest{MediaType: audiobook}); status.Code(err) != codes.FailedPrecondition {
 		t.Fatalf("search without a server: %v", err)
 	}
 }
@@ -173,30 +182,48 @@ func TestShelfarrCheckSaysWhatIsWrong(t *testing.T) {
 	}
 }
 
+// Only audiobooks can be found and requested.
+func TestNoEbooks(t *testing.T) {
+	w := withBooks(t)
+	for name, req := range map[string]*pluginv1.FindRequestTitlesRequest{
+		"search": {MediaType: ebook, By: &pluginv1.FindRequestTitlesRequest_Query{Query: "dune"}},
+		"lookup": {MediaType: ebook, By: &pluginv1.FindRequestTitlesRequest_Title{Title: bookTitle(ebook)}},
+	} {
+		if got, err := w.plugin.FindTitles(t.Context(), req); status.Code(err) != codes.InvalidArgument {
+			t.Errorf("%s: %v %v", name, got, err)
+		}
+	}
+	for _, preview := range []bool{true, false} {
+		if got := w.act(alice, &pluginv1.RequestActionRequest{Kind: kindCreate, Title: bookTitle(ebook), Preview: preview}); got.GetRefused().GetCode() != "unsupported" {
+			t.Errorf("preview %v: %v", preview, got)
+		}
+	}
+	w.deliver()
+	w.has()
+}
+
 func TestShelfarrSearchAndLookup(t *testing.T) {
 	w := withBooks(t,
-		shelfarrtest.Result{IDs: []string{"hardcover:99"}, Title: "Dune", Author: "Brian Herbert", Cover: "http://private/cover", Formats: []string{ebook}},
+		shelfarrtest.Result{IDs: []string{"hardcover:99"}, Title: "Dune", Author: "Brian Herbert", Cover: "http://private/cover", Formats: []string{audiobook}},
 		duneBook,
+		shelfarrtest.Result{IDs: []string{"hardcover:98"}, Title: "Dune", Author: "Only an ebook", Formats: []string{ebook}},
 		shelfarrtest.Result{IDs: []string{duneWork}, Title: "Dune twice", Author: "Frank Herbert"},
 		shelfarrtest.Result{IDs: []string{"hardcover:45"}, Title: "Dune", Author: "Frank Herbert", Kind: "comic"},
 		shelfarrtest.Result{IDs: []string{"wrong"}, Title: "Dune", Author: "Frank Herbert"},
 	)
-	matches := w.search(ebook, " dune Herbert ")
+	matches := w.search(audiobook, " dune Herbert ")
 	if len(matches) != 2 || matches[0].ImageUrl != "" || matches[1].ImageUrl != "https://example.org/dune.jpg" {
 		t.Fatalf("matches: %v", matches)
 	}
 	selected := matches[1].Title
-	if !proto.Equal(selected, bookTitle(ebook)) {
+	if !proto.Equal(selected, bookTitle(audiobook)) {
 		t.Fatalf("book metadata: %v", selected)
 	}
 	// Silo sends only the external IDs. A different process must be able
 	// to re-find the same work, even with an earlier hit of the same name.
 	w.restart()
-	if got := w.lookup(ebook, selected.ExternalIds); !proto.Equal(got.GetTitle(), selected) {
+	if got := w.lookup(audiobook, selected.ExternalIds); !proto.Equal(got.GetTitle(), selected) {
 		t.Fatalf("lookup: %v", got)
-	}
-	if got := w.search(audiobook, "dune herbert"); len(got) != 1 || got[0].Title.ExternalIds[bookServer] != duneWork {
-		t.Fatalf("audiobooks: %v", got)
 	}
 	if w.host.commits != 0 {
 		t.Fatal("search wrote a request")
@@ -221,7 +248,7 @@ func TestShelfarrIDsForTheLibrary(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			test.book.Title = "Dune"
-			found := withBooks(t, test.book).search(ebook, "dune")
+			found := withBooks(t, test.book).search(audiobook, "dune")
 			if len(found) != 1 {
 				t.Fatalf("found %v", found)
 			}
@@ -270,12 +297,12 @@ func TestShelfarrLookupOfTheSameBook(t *testing.T) {
 		"its title is of another language": {now(func(b *shelfarrtest.Result) { b.Title = "Der Wüstenplanet" }), true, nil, 2},
 		"its own catalog does not answer":  {now(func(b *shelfarrtest.Result) { b.IDs = []string{"hardcover:312460"} }), true, []string{"openlibrary_work"}, 1},
 		"it is another book":               {now(func(b *shelfarrtest.Result) { b.IDs = []string{"hardcover:7"} }), false, nil, 2},
-		"it is only an audiobook":          {now(func(b *shelfarrtest.Result) { b.Formats = []string{audiobook} }), false, nil, 2},
+		"it is only an ebook":              {now(func(b *shelfarrtest.Result) { b.Formats = []string{ebook} }), false, nil, 2},
 	} {
 		t.Run(name, func(t *testing.T) {
 			w := withBooks(t, test.catalog...)
-			asked := bookTitle(ebook).ExternalIds
-			match := w.lookup(ebook, asked)
+			asked := bookTitle(audiobook).ExternalIds
+			match := w.lookup(audiobook, asked)
 			if (match != nil) != test.found {
 				t.Fatalf("found %v", match)
 			}
@@ -303,19 +330,19 @@ func TestShelfarrLookupWithoutAnISBN(t *testing.T) {
 	book := duneBook
 	book.ISBN = ""
 	w := withBooks(t, book)
-	asked := w.search(ebook, "dune")[0].Title.ExternalIds
+	asked := w.search(audiobook, "dune")[0].Title.ExternalIds
 	book.Author = "F. Herbert"
 	w.books.Know(book)
-	if w.lookup(ebook, asked) == nil || w.books.Count(shelfarrtest.Search) != 3 {
+	if w.lookup(audiobook, asked) == nil || w.books.Count(shelfarrtest.Search) != 3 {
 		t.Errorf("not found again after %d searches", w.books.Count(shelfarrtest.Search))
 	}
 
 	// Without an author, that was the first try already.
 	book.Author = ""
 	w = withBooks(t, book)
-	asked = w.search(ebook, "dune")[0].Title.ExternalIds
+	asked = w.search(audiobook, "dune")[0].Title.ExternalIds
 	w.books.Know()
-	if w.lookup(ebook, asked) != nil || w.books.Count(shelfarrtest.Search) != 2 {
+	if w.lookup(audiobook, asked) != nil || w.books.Count(shelfarrtest.Search) != 2 {
 		t.Errorf("found a book that is gone, or searched %d times", w.books.Count(shelfarrtest.Search))
 	}
 }
@@ -325,7 +352,7 @@ func TestShelfarrLookupUsesISBNWhenTitleMisses(t *testing.T) {
 		shelfarrtest.Result{IDs: []string{"hardcover:12"}, Title: "Dune", Author: "Frank Herbert"},
 		shelfarrtest.Result{IDs: []string{duneWork}, Title: "Der Wüstenplanet", ISBN: "9780441172719"},
 	)
-	if match := w.lookup(ebook, bookTitle(ebook).ExternalIds); match.GetTitle().GetExternalIds()[bookServer] != duneWork {
+	if match := w.lookup(audiobook, bookTitle(audiobook).ExternalIds); match.GetTitle().GetExternalIds()[bookServer] != duneWork {
 		t.Fatalf("lookup by ISBN: %v", match)
 	}
 }
@@ -341,13 +368,13 @@ func TestShelfarrLookupOfATitleWithPunctuation(t *testing.T) {
 		for searches, author := range []string{"A. B. O'Sé-Smith", "Smith, A. B."} {
 			book := shelfarrtest.Result{IDs: []string{duneWork}, Title: title, Author: "A. B. O'Sé-Smith"}
 			w := withBooks(t, book)
-			found := w.search(ebook, typed)
+			found := w.search(audiobook, typed)
 			if len(found) != 1 {
 				t.Fatalf("%s: found %v", title, found)
 			}
 			book.Author = author
 			w.books.Know(book)
-			if w.lookup(ebook, found[0].Title.ExternalIds) == nil || w.books.Count(shelfarrtest.Search) != 2+searches {
+			if w.lookup(audiobook, found[0].Title.ExternalIds) == nil || w.books.Count(shelfarrtest.Search) != 2+searches {
 				t.Errorf("%s of %s: not found again after %d searches", title, author, w.books.Count(shelfarrtest.Search))
 			}
 		}
@@ -364,13 +391,13 @@ func TestShelfarrLookupOfForeignIDs(t *testing.T) {
 		"words of another":     func(ids map[string]string) { ids[lookupID] = "hardcover:1|Dune|Frank Herbert" },
 		"words that are a lot": func(ids map[string]string) { ids[lookupID] += strings.Repeat(" more", 60) },
 	} {
-		ids := bookTitle(ebook).ExternalIds
+		ids := bookTitle(audiobook).ExternalIds
 		change(ids)
-		if got := w.lookup(ebook, ids); got != nil {
+		if got := w.lookup(audiobook, ids); got != nil {
 			t.Errorf("%s: found %v", name, got)
 		}
 	}
-	other := w.find(&pluginv1.FindRequestTitlesRequest{MediaType: ebook, By: &pluginv1.FindRequestTitlesRequest_Title{Title: bookTitle(audiobook)}})
+	other := w.find(&pluginv1.FindRequestTitlesRequest{MediaType: audiobook, By: &pluginv1.FindRequestTitlesRequest_Title{Title: bookTitle(ebook)}})
 	if len(other) != 0 || w.books.Count(shelfarrtest.Search) != 0 {
 		t.Errorf("found %v after %d searches", other, w.books.Count(shelfarrtest.Search))
 	}
@@ -388,7 +415,7 @@ func TestShelfarrLookupOfALongTitle(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			book.IDs, book.Title = []string{duneWork}, strings.TrimSpace(book.Title)
 			w := withBooks(t, book, shelfarrtest.Result{IDs: []string{"hardcover:1"}, Title: "Dune"})
-			found := w.search(ebook, cmp.Or(book.Author, book.ISBN, book.Title))
+			found := w.search(audiobook, cmp.Or(book.Author, book.ISBN, book.Title))
 			if len(found) != 1 {
 				t.Fatalf("found %v", found)
 			}
@@ -399,7 +426,7 @@ func TestShelfarrLookupOfALongTitle(t *testing.T) {
 			if ends, ok := map[string]string{"words": " Überwinterung", "just room for the author": "a|Frank Herbert", "some room for the author": "a|Frank"}[name]; ok && !strings.HasSuffix(hint, ends) {
 				t.Errorf("the hint is %q, want it to end with %q", hint, ends)
 			}
-			if got := w.lookup(ebook, found[0].Title.ExternalIds); !proto.Equal(got.GetTitle(), found[0].Title) {
+			if got := w.lookup(audiobook, found[0].Title.ExternalIds); !proto.Equal(got.GetTitle(), found[0].Title) {
 				t.Errorf("lookup: %v", got)
 			}
 		})
@@ -420,8 +447,8 @@ func TestShelfarrCheckAndSearchErrors(t *testing.T) {
 				t.Fatalf("bad connection check: %v", resp)
 			}
 			for name, req := range map[string]*pluginv1.FindRequestTitlesRequest{
-				"search": {MediaType: ebook, By: &pluginv1.FindRequestTitlesRequest_Query{Query: "Dune"}},
-				"lookup": {MediaType: ebook, By: &pluginv1.FindRequestTitlesRequest_Title{Title: bookTitle(ebook)}},
+				"search": {MediaType: audiobook, By: &pluginv1.FindRequestTitlesRequest_Query{Query: "Dune"}},
+				"lookup": {MediaType: audiobook, By: &pluginv1.FindRequestTitlesRequest_Title{Title: bookTitle(audiobook)}},
 			} {
 				if _, err := w.plugin.FindTitles(t.Context(), req); status.Code(err) != codes.Unavailable || strings.Contains(err.Error(), shelfarrtest.Token) {
 					t.Errorf("bad %s error: %v", name, err)

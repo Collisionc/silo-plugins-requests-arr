@@ -20,7 +20,7 @@ the fix in the pull request. Link an existing issue if one covers the bug.
 request system. `request_system.v1` (`internal/requests`) runs requests itself.
 Both use `internal/arr` to talk to Radarr and Sonarr. `request_system.v1` also
 uses `internal/shelfarr` to talk to Shelfarr. So does `http_routes.v1`, the page
-to request books (`internal/requests/books_page.go` and `internal/requests/page`).
+to request audiobooks (`internal/requests/books_page.go` and `internal/requests/page`).
 
 - Keep the plugin ID, the capability IDs `arr` and `requests`, and setting keys
   unchanged. Silo stores connections, requests, and settings under them.

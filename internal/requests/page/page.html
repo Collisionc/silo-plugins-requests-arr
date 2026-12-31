@@ -6,7 +6,7 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' https:; connect-src 'self'; base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'; trusted-types 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="color-scheme" content="dark">
-  <title>Request books</title>
+  <title>Request audiobooks</title>
   <link rel="icon" href="/favicon.ico">
   <link rel="stylesheet" href="books/page.css">
   {{- if not .Closed}}
@@ -16,7 +16,7 @@
 <body>
   <header><a href="/">Back to Silo</a></header>
   <main>
-    <h1>Request books</h1>
+    <h1>Request audiobooks</h1>
     <p id="closed" role="alert"{{if not .Closed}} hidden{{end}}>{{.Closed}}</p>
     {{- if not .Closed}}
     <div id="open" data-person="{{.Person}}">

@@ -15,7 +15,7 @@ import (
 	"google.golang.org/protobuf/types/known/structpb"
 )
 
-const bookRouting = "Ebooks and audiobooks always use the Shelfarr connection. Routing rules apply to movies and series."
+const bookRouting = "Audiobooks always use the Shelfarr connection. Routing rules apply to movies and series."
 
 // RuleForm asks where a rule sends each version of a title, and what it changes
 // on the server it chose.

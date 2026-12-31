@@ -1,4 +1,4 @@
-// The page to request books. It runs on Silo's own address, so what comes from
+// The page to request audiobooks. It runs on Silo's own address, so what comes from
 // outside is only ever set as text, never as HTML.
 
 const byId = (id) => document.getElementById(id);
@@ -78,8 +78,8 @@ async function search(query) {
     if (turn !== searches) return;
     byId("books").append(...books.map(card));
     say(books.length === 0
-      ? "No books found. Check the spelling, or search for the title alone."
-      : `${books.length} ${books.length === 1 ? "book" : "books"} found. If yours is missing, add the author or enter its ISBN.`);
+      ? "No audiobooks found. Check the spelling, or search for the title alone."
+      : `${books.length} ${books.length === 1 ? "audiobook" : "audiobooks"} found. If yours is missing, add the author or enter its ISBN.`);
     refresh(); // a request can have changed since the search began
   } catch (problem) {
     say(problem.message);
@@ -162,7 +162,7 @@ async function refresh() {
     if (turn !== refreshes) return;
     own = requests;
     soon = own.some((request) => request.live);
-    if (own.length === 0) text = "You have not requested any books yet.";
+    if (own.length === 0) text = "You have not requested any audiobooks yet.";
     follow();
     show();
   } catch (problem) {
