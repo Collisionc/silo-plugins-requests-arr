@@ -70,12 +70,14 @@ func TestRequestStates(t *testing.T) {
 		{Pending, false, "live"}, {Searching, false, "live"}, {Downloading, false, "live"}, {Processing, false, "live"},
 		{Searching, true, "live stuck"}, {AwaitingPurchase, false, "live stuck"},
 		// Shelfarr searches again by itself until it gives up.
-		{NotFound, false, "live"}, {NotFound, true, "dead stuck"}, {Failed, false, "dead stuck"},
+		{NotFound, false, "live"}, {NotFound, true, "dead stuck"},
+		// It asks for attention when it gave up, and not when a person did.
+		{Failed, true, "dead stuck"}, {Failed, false, "cancelled dead stuck"},
 		{Completed, false, ""}, {Completed, true, ""}, {"new in a later version", false, ""},
 	} {
 		r := Request{Status: test.status, Attention: test.attention}
 		var got []string
-		for name, is := range map[string]bool{"live": r.Live(), "dead": r.Dead(), "stuck": r.Stuck()} {
+		for name, is := range map[string]bool{"live": r.Live(), "dead": r.Dead(), "stuck": r.Stuck(), "cancelled": r.Cancelled()} {
 			if is {
 				got = append(got, name)
 			}
@@ -132,6 +134,52 @@ func TestRetry(t *testing.T) {
 	}
 }
 
+func TestCancel(t *testing.T) {
+	c, s := start(t)
+	made, err := c.Create(t.Context(), order("ebook", "openlibrary:OL21745884W"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Set(made.ID, Processing)
+	if _, err := c.Cancel(t.Context(), made.ID); StatusCode(err) != http.StatusUnprocessableEntity {
+		t.Errorf("too late: %v", err)
+	}
+	s.Set(made.ID, Downloading)
+	if gone, err := c.Cancel(t.Context(), made.ID); err != nil || gone.ID != made.ID || !gone.Cancelled() {
+		t.Errorf("cancelled: %+v %v", gone, err)
+	}
+	hers := s.Put("maria", Pending, shelfarrtest.Book{Format: "audiobook", Title: "Project Hail Mary", IDs: []string{"openlibrary:OL21745884W"}})
+	if _, err := c.Cancel(t.Context(), hers); StatusCode(err) != http.StatusNotFound {
+		t.Errorf("somebody else's: %v", err)
+	}
+	s.Allow(ScopeRead)
+	if _, err := c.Cancel(t.Context(), made.ID); StatusCode(err) != http.StatusForbidden {
+		t.Errorf("without its scope: %v", err)
+	}
+}
+
+// For Shelfarr, every request is of the user the token is of. The person it is
+// for is a part of its source.
+func TestRequestForAPerson(t *testing.T) {
+	c, s := start(t)
+	wanted := order("ebook", "openlibrary:OL21745884W")
+	wanted.For = "7/p:1"
+	made, err := c.Create(t.Context(), wanted)
+	if err != nil || made.For() != "7/p:1" || !made.Ours() {
+		t.Errorf("made %+v %v", made, err)
+	}
+	if sent := s.Ordered(); sent["external_source"] != "silo:7/p:1" || len(sent) != 7 {
+		t.Errorf("sent %v", sent)
+	}
+	for source, ours := range map[string]bool{"silo": true, "silo:": false, "silos:7": false, "web": false, "api:silo:7": false, "": false} {
+		r := Request{}
+		r.Request.Source = source
+		if r.For() != "" || r.Ours() != ours {
+			t.Errorf("a request from %q is for %q, ours: %v", source, r.For(), r.Ours())
+		}
+	}
+}
+
 func TestCheck(t *testing.T) {
 	c, s := start(t)
 	if missing, err := c.Check(t.Context()); err != nil || missing != nil {
@@ -174,6 +222,7 @@ func TestUnexpectedAnswers(t *testing.T) {
 		"order, another format": {`{"requests":[` + one(7, Pending, "audiobook") + `]}`, func() error { _, err := c.Create(t.Context(), order("ebook", "hardcover:1")); return err }},
 		"order, no ID":          {`{"requests":[` + one(0, Pending, "ebook") + `]}`, func() error { _, err := c.Create(t.Context(), order("ebook", "hardcover:1")); return err }},
 		"retry, another":        {one(8, Pending, "ebook"), func() error { _, err := c.Retry(t.Context(), 7); return err }},
+		"cancel, another":       {one(8, Failed, "ebook"), func() error { _, err := c.Cancel(t.Context(), 7); return err }},
 	} {
 		s.Intercept(func(w http.ResponseWriter, _ *http.Request) bool { _, _ = w.Write([]byte(test.body)); return true })
 		if err := test.do(); !errors.Is(err, ErrUnexpected) {
@@ -191,7 +240,8 @@ func TestErrorsKeepSecrets(t *testing.T) {
 		_, search := c.Search(t.Context(), "secret-words")
 		_, get := c.Get(t.Context(), 1)
 		_, create := c.Create(t.Context(), order("ebook", "hardcover:1"))
-		for _, err := range []error{search, get, create} {
+		_, cancel := c.Cancel(t.Context(), 1)
+		for _, err := range []error{search, get, create, cancel} {
 			if err == nil {
 				t.Errorf("%s: no error", name)
 				continue

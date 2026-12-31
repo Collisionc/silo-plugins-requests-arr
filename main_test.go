@@ -69,8 +69,30 @@ func TestEmbeddedManifestLoads(t *testing.T) {
 	for _, c := range m.GetCapabilities() {
 		got = append(got, c.GetType()+"/"+c.GetId())
 	}
-	if want := []string{"request_router.v1/arr", "request_system.v1/requests"}; !slices.Equal(got, want) {
+	if want := []string{"request_router.v1/arr", "request_system.v1/requests", "http_routes.v1/books"}; !slices.Equal(got, want) {
 		t.Fatalf("capabilities = %v, want %v", got, want)
+	}
+}
+
+// Silo sends the plugin only the calls that are declared, and lists the page in
+// its menu. Nobody can use it without signing in.
+func TestManifestDeclaresTheBooksPage(t *testing.T) {
+	m, err := publicmanifest.LoadWithChecksum(manifestJSON, version)
+	if err != nil {
+		t.Fatalf("LoadWithChecksum: %v", err)
+	}
+	var got []string
+	for _, route := range m.GetHttpRoutes() {
+		got = append(got, route.GetMethod()+" "+route.GetPath()+" "+route.GetAccess())
+		if route.GetNavigable() != (route.GetPath() == "/books") {
+			t.Errorf("%s: navigable = %v", route.GetPath(), route.GetNavigable())
+		}
+		if route.GetNavigable() && (route.GetNavigationLabel() == "" || route.GetNavigationKind() != "user") {
+			t.Errorf("the page is listed as %q for %q", route.GetNavigationLabel(), route.GetNavigationKind())
+		}
+	}
+	if want := []string{"GET /books authenticated", "GET /books/* authenticated", "POST /books/* authenticated"}; !slices.Equal(got, want) {
+		t.Fatalf("routes = %v, want %v", got, want)
 	}
 }
 

@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <!-- Silo passes no headers on that could say this. The page runs on Silo's own address, so nothing else may run in it. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' https:; connect-src 'self'; base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'; trusted-types 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
+  <title>Request books</title>
+  <link rel="icon" href="/favicon.ico">
+  <link rel="stylesheet" href="books/page.css">
+  {{- if not .Closed}}
+  <script type="module" src="books/page.js"></script>
+  {{- end}}
+</head>
+<body>
+  <header><a href="/">Back to Silo</a></header>
+  <main>
+    <h1>Request books</h1>
+    <p id="closed" role="alert"{{if not .Closed}} hidden{{end}}>{{.Closed}}</p>
+    {{- if not .Closed}}
+    <div id="open" data-person="{{.Person}}">
+      <noscript><p>This page needs JavaScript.</p></noscript>
+      <form id="search" role="search">
+        <label for="query">Title, author or ISBN</label>
+        <div class="field">
+          <input id="query" type="search" maxlength="200" required autofocus autocomplete="off" enterkeyhint="search">
+          <button class="primary">Search</button>
+        </div>
+      </form>
+      <p id="status" role="status"></p>
+      <p id="order-problem" class="bad" role="alert"></p>
+      <ul id="books" class="books"></ul>
+      <section aria-labelledby="own">
+        <h2 id="own">Your requests</h2>
+        <p class="muted">A downloaded book appears in Silo after the next library scan.</p>
+        <p id="cancel-problem" class="bad" role="alert"></p>
+        <p id="list-status" role="status">Loading…</p>
+        <ul id="requests" class="requests"></ul>
+      </section>
+    </div>
+    <dialog id="ask" aria-labelledby="question">
+      <p id="question"></p>
+      <button id="keep" type="button">Keep it</button>
+      <button id="drop" type="button" class="danger">Cancel request</button>
+    </dialog>
+    {{- end}}
+  </main>
+</body>
+</html>

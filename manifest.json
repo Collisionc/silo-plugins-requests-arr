@@ -6,8 +6,8 @@
   "presentation": {
     "display_name": "Sonarr, Radarr & Shelfarr Requests",
     "summary": "Request movies, series, ebooks and audiobooks with Radarr, Sonarr and Shelfarr.",
-    "description_markdown": "Use Shelfarr for ebooks and audiobooks, Radarr for movies and Sonarr for series or specific seasons. Silo controls permissions and approvals. The plugin follows each order through download and library import. Video requests can use Standard and 4K servers and routing rules.\n\nSilo's built-in request system can also use this plugin to send approved movie and series requests to Sonarr and Radarr.",
-    "setup_markdown": "In **Settings > Requests**, choose **Sonarr, Radarr & Shelfarr Requests** under **Run requests with**. Add the services you use under **Plugin settings**. For ebooks and audiobooks, enter the Shelfarr address and a user token with search:read, requests:read and requests:write. Book search requires a Silo host and client with request-system search support.\n\nFor 4K, add a separate 4K Radarr or Sonarr server. Add other video servers under **More Radarr servers** or **More Sonarr servers** and create routing rules on the same page.\n\nFor Silo's built-in movie and series requests, leave **Run requests with** unchanged and add Sonarr and Radarr connections under **Servers**.",
+    "description_markdown": "Use Shelfarr for ebooks and audiobooks, Radarr for movies and Sonarr for series or specific seasons.\n\n**Books:** The **Request books** page in Silo's menu searches Shelfarr, requests ebooks and audiobooks, and shows how each request is doing. Administrators choose who can use it.\n\n**Movies and series:** Silo's built-in request system uses this plugin to send approved requests to Sonarr and Radarr.\n\n**All of them in Silo's own requests:** Where Silo can run requests with a plugin, this one takes over. Silo controls permissions and approvals, and the plugin follows each order through download and library import. Video requests can use Standard and 4K servers and routing rules.",
+    "setup_markdown": "**Books:** In **Admin > Plugins**, open this plugin. Under **Shelfarr**, enter the address and a user token with search:read, requests:read and requests:write. Then open **Request books** in Silo's menu. Only administrators can use the page until you let others in under the same settings.\n\n**Movies and series:** In **Settings > Requests**, add Sonarr and Radarr connections under **Servers**.\n\n**All of them in Silo's own requests:** If **Settings > Requests** offers **Run requests with**, choose **Sonarr, Radarr & Shelfarr Requests** there, and add the services you use under **Plugin settings**. Book search in Silo itself requires a Silo host and client with request-system search support.\n\nFor 4K, add a separate 4K Radarr or Sonarr server. Add other video servers under **More Radarr servers** or **More Sonarr servers** and create routing rules on the same page.",
     "homepage_url": "https://github.com/Silo-Community/silo-plugins-requests-arr",
     "source_url": "https://github.com/Silo-Community/silo-plugins-requests-arr",
     "support_url": "https://github.com/Silo-Community/silo-plugins-requests-arr/issues",
@@ -345,6 +345,35 @@
         "revision": 1,
         "supports_rules": true
       }
+    },
+    {
+      "type": "http_routes.v1",
+      "id": "books",
+      "display_name": "Request books",
+      "description": "A page in Silo's menu to search Shelfarr and request ebooks and audiobooks."
+    }
+  ],
+  "http_routes": [
+    {
+      "id": "books",
+      "method": "GET",
+      "path": "/books",
+      "access": "authenticated",
+      "navigable": true,
+      "navigation_label": "Request books",
+      "navigation_kind": "user"
+    },
+    {
+      "id": "books-read",
+      "method": "GET",
+      "path": "/books/*",
+      "access": "authenticated"
+    },
+    {
+      "id": "books-change",
+      "method": "POST",
+      "path": "/books/*",
+      "access": "authenticated"
     }
   ],
   "global_config_schema": [
@@ -352,7 +381,7 @@
       "key": "shelfarr",
       "title": "Shelfarr",
       "description": "Ebooks and audiobooks. Requests use the account that owns the token.",
-      "json_schema": "{\"type\":\"object\",\"properties\":{\"url\":{\"type\":\"string\"},\"api_key\":{\"type\":\"string\",\"writeOnly\":true}},\"additionalProperties\":false}",
+      "json_schema": "{\"type\":\"object\",\"properties\":{\"url\":{\"type\":\"string\"},\"api_key\":{\"type\":\"string\",\"writeOnly\":true},\"books_page\":{\"type\":\"string\"}},\"additionalProperties\":false}",
       "admin_form": {
         "fields": [
           {
@@ -368,6 +397,27 @@
             "control": "ADMIN_FORM_CONTROL_PASSWORD",
             "description": "Create a token in Shelfarr under Profile > API tokens with search:read, requests:read and requests:write. Optional: with requests:admin on an administrator's token, Retry continues a failed request instead of ordering again.",
             "secret": true
+          },
+          {
+            "key": "books_page",
+            "label": "Who can use the “Request books” page",
+            "control": "ADMIN_FORM_CONTROL_SELECT",
+            "description": "Everyone sees the page in Silo's menu, but it opens only for these people. Silo's request permissions, approvals, limits and ratings do not apply there.",
+            "options": [
+              {
+                "value": "admins",
+                "label": "Administrators"
+              },
+              {
+                "value": "primary",
+                "label": "Administrators and the primary profile of every account"
+              },
+              {
+                "value": "everyone",
+                "label": "Everyone, including children's profiles"
+              }
+            ],
+            "default_value": "admins"
           }
         ]
       },

@@ -1,8 +1,9 @@
 # Sonarr, Radarr & Shelfarr Requests
 
-A Silo plugin (`silo.requests.arr`) for movies, series,
-[ebooks and audiobooks](#ebooks-and-audiobooks-with-shelfarr). Choose how to
-use it in Silo under **Settings > Requests**.
+A Silo plugin (`silo.requests.arr`) for movies, series, ebooks and audiobooks.
+
+For books, it has [a page of its own](#request-books-page) in Silo's menu. For
+Silo's own requests, choose how to use it under **Settings > Requests**.
 
 | Run requests with | What the plugin does | Servers |
 | --- | --- | --- |
@@ -10,9 +11,56 @@ use it in Silo under **Settings > Requests**.
 | [Silo (built in)](#fulfill-requests-for-silos-built-in-system) | Orders what Silo's built-in system approved | Multiple connections, chosen by Silo's routing rules |
 
 Running requests with the plugin requires a Silo server with
-`request_system.v1`. Check for **Run requests with** and the request-system
-API before installing. Silo 0.24.0 does not expose the book request endpoints.
-Without rule support, video requests go to the main servers.
+`request_system.v1`, which Silo 0.24 does not have. Without it, there is no
+**Run requests with** in the settings, and books can be requested only on the
+plugin's page. Without rule support, video requests go to the main servers.
+
+## Request books page
+
+**Request books** in Silo's menu opens a page to search Shelfarr, request ebooks
+and audiobooks, and follow or cancel your own requests. It works with Silo 0.24
+and later, whatever **Run requests with** says.
+
+1. In Shelfarr, create a user token under **Profile > API tokens** with
+   `search:read`, `requests:read` and `requests:write`. Prefer a dedicated
+   account, because all Silo book orders are made by it. The API token in
+   Shelfarr's own settings belongs to no account and cannot order.
+2. In Silo, open this plugin under **Admin > Plugins**. Under **Shelfarr**, enter
+   the base address, such as `http://shelfarr:5056` or
+   `https://media.example.org/books`, and the token without the `Bearer`
+   prefix. **Check connection** tests them.
+3. Choose who can use the page: administrators (the default), administrators and
+   the primary profile of every account, or everyone, including children's
+   profiles. Then save.
+
+Before you let others in:
+
+- **No approvals.** Silo's request permissions, approvals, limits and ratings do
+  not apply to the page. Whoever can use it can request any book that Shelfarr
+  finds. Administrators see all requests in Shelfarr, not in Silo.
+- **Menu.** Silo shows **Request books** to everyone who is signed in, and
+  cannot hide it. The page tells those it is not for that they cannot request
+  books. It opens only from the menu: a bookmark stops working after a few
+  minutes.
+- **What others learn.** Shelfarr receives the number of the Silo account and
+  the ID of the profile with each request, but no names or email addresses.
+  Browsers load the covers straight from the sites Shelfarr names, so those see
+  the IP address of whoever searches, but not the address of Silo.
+
+What the page shows:
+
+- **Downloaded** means Shelfarr has the book. The page does not check Silo's
+  libraries. The book appears in Silo after the next scan of a library that
+  includes Shelfarr's output folder.
+- **One request for all.** Shelfarr takes one request for each format of a book.
+  If somebody else made it, or it was made outside the page, the book shows how
+  that request is doing instead of a button.
+- **Your requests** lists what the current profile requested on the page, as
+  far as it is among the 100 most recent requests visible to the token. Nobody
+  is notified when a book is downloaded.
+- **Cancel** ends a request in Shelfarr and removes its unfinished download. It
+  is too late once Shelfarr has the book or is finishing the download. Shelfarr
+  also refuses it during a download it makes itself, without a download client.
 
 ## Run requests with the plugin
 
@@ -69,19 +117,17 @@ language, whole-series monitoring policy, and anime overrides. Turning
 
 You can run Shelfarr alone or alongside the video servers. You need a Silo host
 that implements [request-system search and actions](https://github.com/Silo-Server/silo-server/blob/feat/request-rules/internal/apiv2/request_system.go).
-The built-in movie and series router cannot send books. A client also needs
-to expose book search, or you can use the server API below.
+On other hosts, use the [Request books page](#request-books-page). The built-in
+movie and series router cannot send books. A client also needs to expose book
+search, or you can use the server API below.
 
-1. In Shelfarr, create a user token under **Profile > API tokens** with
-   `search:read`, `requests:read` and `requests:write`. Prefer a dedicated
-   account, because all Silo book orders are made by it. The API token in
-   Shelfarr's own settings belongs to no account and cannot order. The plugin
-   sends no Silo user names or email addresses.
+1. In Shelfarr, create a user token as described for the
+   [Request books page](#request-books-page). The plugin sends no Silo user
+   names or email addresses.
 2. In Silo, select **Sonarr, Radarr & Shelfarr Requests** under **Settings >
    Requests > Run requests with**. Open **Plugin settings > Shelfarr**.
-3. Enter the base address, such as `http://shelfarr:5056` or
-   `https://media.example.org/books`, and the token without the `Bearer`
-   prefix. **Check connection** tests the address and every scope the plugin
+3. Enter Shelfarr's address and the token, unless you did so for the page.
+   **Check connection** tests the address and every scope the plugin
    needs. It does so with an empty search and an order without a book, which
    Shelfarr refuses, so nothing is searched or ordered. Save to enable
    **Ebooks** and **Audiobooks**.
@@ -130,7 +176,8 @@ same work IDs. If the book is no longer found, search again.
   or a purchase need that scope, or can be handled in Shelfarr. The plugin
   never changes a request that was made outside Silo.
 - **Cancel.** Canceling in Silo stops tracking and leaves any existing Shelfarr
-  order in place.
+  order in place. Only the [Request books page](#request-books-page) cancels in
+  Shelfarr as well.
 
 ### Rules and more servers
 

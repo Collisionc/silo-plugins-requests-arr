@@ -1,6 +1,7 @@
 package requests
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -8,6 +9,8 @@ import (
 	"net/http"
 	"slices"
 	"time"
+
+	pluginv1 "github.com/Silo-Server/silo-plugin-sdk/pkg/pluginproto/silo/plugin/v1"
 
 	"github.com/Silo-Community/silo-plugins-requests-arr/internal/arr"
 	"github.com/Silo-Community/silo-plugins-requests-arr/internal/shelfarr"
@@ -118,19 +121,23 @@ func (j *job) followBook(ctx context.Context, o *order, p *part) error {
 	return j.orderBook(ctx, o, p, server, newest)
 }
 
+// bookOrder is what Shelfarr is asked for to get a title.
+func bookOrder(title *pluginv1.RequestTitle) shelfarr.Order {
+	works := workIDs(title)
+	return shelfarr.Order{
+		WorkID: works[0], WorkIDs: works, Type: title.GetMediaType(),
+		Title: title.GetName(), Author: title.GetCreator(), Year: title.GetYear(),
+	}
+}
+
 // orderBook sends a new order. newest is the highest request ID before it.
 func (j *job) orderBook(ctx context.Context, o *order, p *part, server *service, newest int) error {
-	title := j.record.GetTitle()
-	works := workIDs(title)
 	o.Note, o.Book = arr.OrderNote{}, bookNote{Newest: newest}
 	// The host checks access and saves our intent before the API call.
 	if err := j.clear(ctx, o, &arr.Write{Name: arr.WriteAdd}, server.address()); err != nil {
 		return err
 	}
-	made, err := shelfarr.New(server.URL, server.APIKey).Create(ctx, shelfarr.Order{
-		WorkID: works[0], WorkIDs: works, Type: title.GetMediaType(),
-		Title: title.GetName(), Author: title.GetCreator(), Year: title.GetYear(),
-	})
+	made, err := shelfarr.New(server.URL, server.APIKey).Create(ctx, bookOrder(j.record.GetTitle()))
 	if err == nil {
 		o.Note, o.Book = arr.OrderNote{EntryID: made.ID}, bookNote{MadeAt: made.CreatedAt}
 		o.Refused, o.Refusals = time.Time{}, 0
@@ -249,40 +256,46 @@ var stuckBooks = map[string]struct{ label, trouble string }{
 	shelfarr.AwaitingPurchase: {"Awaiting purchase", "is only for sale. Shelfarr lists the offers"},
 }
 
+// bookView is how far Shelfarr is with a request that is not completed.
+func bookView(r shelfarr.Request) view {
+	switch {
+	case r.Stuck():
+		return view{Phase: attention, Label: stuckBooks[r.Status].label, Reason: "An administrator needs to check the book request."}
+	case r.Status == shelfarr.NotFound:
+		return view{Phase: working, Label: "No release found yet", Detail: "The book server will search again."}
+	case r.Status == shelfarr.Pending:
+		return view{Phase: working, Label: "Pending"}
+	case r.Status == shelfarr.Searching:
+		return view{Phase: working, Label: "Searching"}
+	case r.Status == shelfarr.Downloading:
+		return view{Phase: working, Label: "Downloading"}
+	case r.Status == shelfarr.Processing:
+		return view{Phase: working, Label: "Finishing download"}
+	}
+	return view{Phase: working, Label: "Waiting for an update"}
+}
+
 // bookStatus shows how far Shelfarr is with a request. advice is added to what
 // those who approve are told of a stuck one.
 func (j *job) bookStatus(p *part, r shelfarr.Request, advice string) {
-	switch {
-	case r.Status == shelfarr.Completed:
+	if r.Status == shelfarr.Completed {
 		j.bookArrived(p)
 		return
+	}
+	p.View = bookView(r)
+	switch {
 	case r.Stuck():
-		words, ok := stuckBooks[r.Status]
-		if !ok {
-			words.trouble = "needs attention in Shelfarr"
-		}
 		if advice != "" {
 			advice = ". " + advice
 		}
-		p.View = view{Phase: attention, Label: words.label, Reason: "An administrator needs to check the book request."}
-		j.trouble = append(j.trouble, words.trouble+advice)
-	case r.Status == shelfarr.NotFound:
-		p.View = view{Phase: working, Label: "No release found yet", Detail: "The book server will search again."}
-	case r.Status == shelfarr.Pending:
-		p.View = view{Phase: working, Label: "Pending"}
-	case r.Status == shelfarr.Searching:
-		p.View = view{Phase: working, Label: "Searching"}
+		j.trouble = append(j.trouble, cmp.Or(stuckBooks[r.Status].trouble, "needs attention in Shelfarr")+advice)
 	case r.Status == shelfarr.Downloading:
-		p.View = view{Phase: working, Label: "Downloading"}
 		j.pace(p, arr.Unit{State: arr.Downloading})
 		return
 	case r.Status == shelfarr.Processing:
-		p.View = view{Phase: working, Label: "Finishing download"}
 		p.WantedAt = time.Time{}
 		j.later(time.Minute)
 		return
-	default:
-		p.View = view{Phase: working, Label: "Waiting for an update"}
 	}
 	j.pace(p, arr.Unit{State: arr.Wanted})
 }

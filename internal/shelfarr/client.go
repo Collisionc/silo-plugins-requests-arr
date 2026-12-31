@@ -19,6 +19,9 @@ import (
 const (
 	// readTimeout bounds one read, so a server that hangs costs little.
 	readTimeout = 20 * time.Second
+	// searchTimeout bounds a search. Shelfarr answers when all of its catalogs
+	// have, and gives each up to half a minute for one question.
+	searchTimeout = time.Minute
 	// writeTimeout bounds one change. Shelfarr asks its catalogs about a book
 	// before it answers an order.
 	writeTimeout = time.Minute
@@ -55,8 +58,8 @@ func New(address, token string) *Client {
 	})}
 }
 
-func (c *Client) get(ctx context.Context, path string, out any) error {
-	ctx, cancel := context.WithTimeout(ctx, readTimeout)
+func (c *Client) get(ctx context.Context, limit time.Duration, path string, out any) error {
+	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	return clean(c.api.GetJSON(ctx, path, out))
 }
@@ -164,7 +167,7 @@ func (c *Client) Search(ctx context.Context, query string) ([]Book, error) {
 	var out struct {
 		Results []Book `json:"results"`
 	}
-	err := c.get(ctx, "/api/v1/search?content_kind=book&limit=20&q="+url.QueryEscape(query), &out)
+	err := c.get(ctx, searchTimeout, "/api/v1/search?content_kind=book&limit=20&q="+url.QueryEscape(query), &out)
 	if err == nil && out.Results == nil {
 		err = ErrUnexpected
 	}
@@ -183,7 +186,8 @@ const (
 	Completed        = "completed"
 )
 
-// source marks the requests this plugin makes.
+// source marks the requests this plugin makes. One for a person has a colon and
+// Order.For after it: Shelfarr has a field for that, but does not show it.
 const source = "silo"
 
 // Request is one format of a book, ordered by one Shelfarr user.
@@ -196,6 +200,8 @@ type Request struct {
 		Source string `json:"external_source"`
 	} `json:"request"`
 	Book struct {
+		Title  string `json:"title"`
+		Author string `json:"author"`
 		// WorkID is one of the book's IDs. It changes when Shelfarr learns
 		// another, and need not be the one that was ordered.
 		WorkID string `json:"work_id"`
@@ -208,8 +214,17 @@ func (r Request) Is(workIDs []string, format string) bool {
 	return r.Book.Type == format && slices.Contains(workIDs, r.Book.WorkID)
 }
 
+// For is the person the request was made for, see Order. It is empty when it
+// names none.
+func (r Request) For() string {
+	if person, ok := strings.CutPrefix(r.Request.Source, source+":"); ok {
+		return person
+	}
+	return ""
+}
+
 // Ours reports whether this plugin made the request.
-func (r Request) Ours() bool { return r.Request.Source == source }
+func (r Request) Ours() bool { return r.Request.Source == source || r.For() != "" }
 
 // Live reports a request that can still bring the book. Shelfarr repeats a
 // search that found nothing by itself, until it asks for attention.
@@ -224,6 +239,10 @@ func (r Request) Live() bool {
 // Dead reports a request Shelfarr has given up. It takes a new one for the
 // book then.
 func (r Request) Dead() bool { return r.Status == Failed || r.Status == NotFound && r.Attention }
+
+// Cancelled reports a request that a person ended. One that Shelfarr gives up
+// itself asks for attention.
+func (r Request) Cancelled() bool { return r.Status == Failed && !r.Attention }
 
 // Stuck reports a request that needs a person.
 func (r Request) Stuck() bool {
@@ -240,7 +259,7 @@ const MaxList = 100
 // List returns the newest requests the token's user can see.
 func (c *Client) List(ctx context.Context, limit int) ([]Request, error) {
 	var out requests
-	err := c.get(ctx, "/api/v1/requests?limit="+strconv.Itoa(limit), &out)
+	err := c.get(ctx, readTimeout, "/api/v1/requests?limit="+strconv.Itoa(limit), &out)
 	if err == nil && out.Requests == nil {
 		err = ErrUnexpected
 	}
@@ -249,7 +268,7 @@ func (c *Client) List(ctx context.Context, limit int) ([]Request, error) {
 
 func (c *Client) Get(ctx context.Context, id int) (Request, error) {
 	var out Request
-	err := c.get(ctx, "/api/v1/requests/"+strconv.Itoa(id), &out)
+	err := c.get(ctx, readTimeout, "/api/v1/requests/"+strconv.Itoa(id), &out)
 	return out, answered(err, out, id)
 }
 
@@ -270,13 +289,19 @@ type Order struct {
 	Title   string   `json:"title"`
 	Author  string   `json:"author,omitempty"`
 	Year    int32    `json:"year,omitempty"`
-	Source  string   `json:"external_source"` // set by Create
+	// For tells apart the people who order with the same token. Request.For
+	// returns it.
+	For    string `json:"-"`
+	Source string `json:"external_source"` // set by Create
 }
 
 // Create submits exactly one format. After an error that is no refusal the
 // order may have been placed.
 func (c *Client) Create(ctx context.Context, order Order) (Request, error) {
 	order.Source = source
+	if order.For != "" {
+		order.Source += ":" + order.For
+	}
 	var out requests
 	if err := c.post(ctx, "/api/v1/requests", order, &out); err != nil {
 		return Request{}, err
@@ -292,6 +317,15 @@ func (c *Client) Create(ctx context.Context, order Order) (Request, error) {
 func (c *Client) Retry(ctx context.Context, id int) (Request, error) {
 	var out Request
 	err := c.post(ctx, "/api/v1/requests/"+strconv.Itoa(id)+"/retry", struct{}{}, &out)
+	return out, answered(err, out, id)
+}
+
+// Cancel gives a request up. Shelfarr removes its download as well.
+func (c *Client) Cancel(ctx context.Context, id int) (Request, error) {
+	ctx, cancel := context.WithTimeout(ctx, writeTimeout)
+	defer cancel()
+	var out Request
+	err := refusal(c.api.DoJSON(ctx, http.MethodDelete, "/api/v1/requests/"+strconv.Itoa(id), nil, &out))
 	return out, answered(err, out, id)
 }
 

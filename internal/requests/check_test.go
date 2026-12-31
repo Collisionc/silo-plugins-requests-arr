@@ -6,6 +6,7 @@ import (
 	"os"
 	"slices"
 	"testing"
+	"time"
 
 	pluginv1 "github.com/Silo-Server/silo-plugin-sdk/pkg/pluginproto/silo/plugin/v1"
 	"github.com/Silo-Server/silo-plugin-sdk/pkg/pluginsdk/config"
@@ -13,6 +14,7 @@ import (
 	"google.golang.org/protobuf/types/known/structpb"
 
 	"github.com/Silo-Community/silo-plugins-requests-arr/internal/arr/arrtest"
+	"github.com/Silo-Community/silo-plugins-requests-arr/internal/shelfarr/shelfarrtest"
 )
 
 // form is a server as Silo sends what an administrator typed.
@@ -154,6 +156,94 @@ func TestCheckRemoval(t *testing.T) {
 	}
 	if asked {
 		t.Error("removing a server contacted it")
+	}
+}
+
+// Silo 0.24 does not say which server is edited, and shows only the message.
+func TestCheckForASiloThatNamesNoServer(t *testing.T) {
+	if checkTimeout >= 20*time.Second {
+		t.Errorf("Silo does not wait %v for a check", checkTimeout)
+	}
+	w := withBooks(t)
+	good := map[string]any{"url": w.books.URL, "api_key": shelfarrtest.Token}
+	wrong := map[string]any{"url": w.books.URL, "api_key": "shf_other"}
+	video := map[string]any{"url": w.radarr.URL, "api_key": arrtest.Key}
+	const noToken = "Shelfarr: Shelfarr does not accept this token."
+	for name, test := range map[string]struct {
+		entries []any // keys and values
+		want    string
+	}{
+		"nothing":            {nil, "Enter an address and an API key first."},
+		"only empty ones":    {[]any{bookServer, map[string]any{"url": " ", "books_page": forAdmins}, "radarr", map[string]any{}}, "Enter an address and an API key first."},
+		"books":              {[]any{"radarr", map[string]any{}, bookServer, good}, ""},
+		"both":               {[]any{"radarr", video, bookServer, good}, ""},
+		"a wrong token":      {[]any{"radarr", video, bookServer, wrong}, noToken},
+		"no token":           {[]any{bookServer, map[string]any{"url": w.books.URL}}, "Shelfarr: Enter the API key. A new address needs it again."},
+		"nothing but token":  {[]any{bookServer, map[string]any{"api_key": shelfarrtest.Token}}, "Shelfarr: Enter an address that starts with http:// or https://."},
+		"several":            {[]any{"radarr", map[string]any{"url": w.sonarr.URL, "api_key": arrtest.Key}, bookServer, wrong}, "Radarr: This is Sonarr, not Radarr. " + noToken},
+		"one in a list":      {[]any{"more_radarr/a", map[string]any{"name": "Anime", "version": standard, "url": w.radarr.URL, "api_key": "other"}}, "Anime: Radarr does not accept the API key."},
+		"what is unreadable": {[]any{bookServer, map[string]any{"url": 5}, "radarr", video}, "Shelfarr: The settings cannot be read."},
+		"another setting":    {[]any{"other", good, "", good}, "Enter an address and an API key first."},
+	} {
+		t.Run(name, func(t *testing.T) {
+			req := &pluginv1.TestConfigurationRequest{}
+			for i := 0; i < len(test.entries); i += 2 {
+				value, err := structpb.NewStruct(test.entries[i+1].(map[string]any))
+				if err != nil {
+					t.Fatal(err)
+				}
+				req.Config = append(req.Config, &pluginv1.ConfigEntry{Key: test.entries[i].(string), Value: value})
+			}
+			resp, err := Checks{}.TestConfiguration(t.Context(), req)
+			if err != nil || resp.GetOk() != (test.want == "") || resp.GetMessage() != test.want {
+				t.Errorf("got %v %v, want %q", resp, err, test.want)
+			}
+		})
+	}
+}
+
+// The form offers whom the page for books can be for, and nothing else is saved.
+func TestCheckWhoCanUseTheBooksPage(t *testing.T) {
+	w := withBooks(t)
+	server := func(whom any) map[string]any {
+		return map[string]any{"url": w.books.URL, "api_key": shelfarrtest.Token, "books_page": whom}
+	}
+	m, offered := declared(t), []string{}
+	for _, schema := range m.GetGlobalConfigSchema() {
+		for _, field := range schema.GetAdminForm().GetFields() {
+			if schema.GetKey() != bookServer || field.GetKey() != "books_page" {
+				continue
+			}
+			for _, option := range field.GetOptions() {
+				offered = append(offered, option.GetValue())
+			}
+			if field.GetDefaultValue().GetStringValue() != forAdmins {
+				t.Errorf("without a choice it is for %v", field.GetDefaultValue())
+			}
+		}
+	}
+	if want := []string{forAdmins, forPrimary, forEveryone}; !slices.Equal(offered, want) {
+		t.Errorf("the form offers %v, want %v", offered, want)
+	}
+	for _, whom := range append(offered, "") {
+		if err := config.ValidateManifestGlobalValue(m, bookServer, server(whom)); err != nil {
+			t.Errorf("%q does not fit the manifest: %v", whom, err)
+		}
+		if resp := w.check(t, bookServer, server(whom), true); !resp.GetOk() {
+			t.Errorf("%q cannot be saved: %v", whom, resp)
+		}
+	}
+	if resp := w.check(t, bookServer, server("friends"), true); resp.GetFieldErrors()["books_page"] != pickOne {
+		t.Errorf("an unknown choice: %v", resp)
+	}
+	if resp := w.check(t, bookServer, server("friends"), false); !resp.GetOk() {
+		t.Errorf("it stands in the way of a connection test: %v", resp)
+	}
+	if err := w.plugin.Configure(t.Context(), []*pluginv1.ConfigEntry{{Key: bookServer, Value: values("url", w.books.URL, "api_key", shelfarrtest.Token, "books_page", forPrimary)}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := w.plugin.current().books(); got.BooksPage != forPrimary {
+		t.Errorf("the plugin has %+v", got)
 	}
 }
 

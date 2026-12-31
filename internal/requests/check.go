@@ -1,6 +1,7 @@
 package requests
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"log/slog"
@@ -9,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	pluginv1 "github.com/Silo-Server/silo-plugin-sdk/pkg/pluginproto/silo/plugin/v1"
@@ -25,8 +27,9 @@ type Checks struct {
 	pluginv1.UnimplementedConfigurationChecksServer
 }
 
-// checkTimeout bounds a connection test. An administrator is waiting.
-const checkTimeout = 20 * time.Second
+// checkTimeout bounds a connection test. Silo gives up after 20 seconds, and
+// could not say why.
+const checkTimeout = 15 * time.Second
 
 const pickOne = "Choose one from the list."
 
@@ -35,13 +38,16 @@ type problems map[string]string
 
 // TestConfiguration checks one server. Before Silo saves it, everything
 // chosen has to fit as well, so a request does not have to find out.
-func (Checks) TestConfiguration(ctx context.Context, req *pluginv1.TestConfigurationRequest) (*pluginv1.TestConfigurationResponse, error) {
+func (c Checks) TestConfiguration(ctx context.Context, req *pluginv1.TestConfigurationRequest) (*pluginv1.TestConfigurationResponse, error) {
 	all, edited, err := stagedSettings(req.GetConfig(), req.GetEditedKey())
 	if err != nil {
 		return nil, status.Error(codes.InvalidArgument, "the settings could not be read")
 	}
 	ctx, cancel := context.WithTimeout(ctx, checkTimeout)
 	defer cancel()
+	if req.GetEditedKey() == "" {
+		return c.checkAll(ctx, req.GetConfig()), nil
+	}
 	if req.GetEditedKey() == bookServer {
 		return checkShelfarr(ctx, edited, req.GetBeforeSave()), nil
 	}
@@ -73,11 +79,49 @@ func (Checks) TestConfiguration(ctx context.Context, req *pluginv1.TestConfigura
 	return &pluginv1.TestConfigurationResponse{Ok: true, OptionsByField: options}, nil
 }
 
+// checkAll checks every server that has settings, for a Silo that does not say
+// which one is edited. Silo 0.24 does not, and shows only the message.
+func (c Checks) checkAll(ctx context.Context, entries []*pluginv1.ConfigEntry) *pluginv1.TestConfigurationResponse {
+	var group sync.WaitGroup
+	checked, wrong := 0, make([]string, len(entries))
+	for i, entry := range entries {
+		edited, err := decodeService(entry.GetValue().AsMap())
+		in, known := slotOf(entry.GetKey(), cmp.Or(edited, &service{}))
+		if entry.GetKey() == bookServer {
+			in.name, known = "Shelfarr", true
+		}
+		if !known || err == nil && edited.URL == "" && edited.APIKey == "" {
+			continue
+		}
+		checked++
+		group.Go(func() {
+			resp, err := c.TestConfiguration(ctx, &pluginv1.TestConfigurationRequest{Config: entries, EditedKey: entry.GetKey()})
+			said := slices.Sorted(maps.Values(resp.GetFieldErrors()))
+			if err != nil {
+				said = []string{"The settings cannot be read."}
+			}
+			if len(said) > 0 {
+				wrong[i] = in.name + ": " + strings.Join(said, " ")
+			}
+		})
+	}
+	group.Wait()
+	if checked == 0 {
+		return &pluginv1.TestConfigurationResponse{Message: "Enter an address and an API key first."}
+	}
+	message := strings.Join(slices.DeleteFunc(wrong, func(text string) bool { return text == "" }), " ")
+	return &pluginv1.TestConfigurationResponse{Ok: message == "", Message: message}
+}
+
 func checkShelfarr(ctx context.Context, edited *service, saving bool) *pluginv1.TestConfigurationResponse {
 	if saving && edited.URL == "" && edited.APIKey == "" {
 		return &pluginv1.TestConfigurationResponse{Ok: true}
 	}
-	if wrong := edited.checkConnection(); len(wrong) > 0 {
+	wrong := edited.checkConnection()
+	if saving && !slices.Contains([]string{"", forAdmins, forPrimary, forEveryone}, edited.BooksPage) {
+		wrong["books_page"] = pickOne
+	}
+	if len(wrong) > 0 {
 		return failedCheck(wrong, nil)
 	}
 	missing, err := shelfarr.New(edited.URL, edited.APIKey).Check(ctx)

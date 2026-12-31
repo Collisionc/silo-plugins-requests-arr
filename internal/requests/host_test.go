@@ -451,6 +451,8 @@ type world struct {
 	sonarr4 *arrtest.Sonarr
 	more    []*arrtest.Service     // servers only rules send titles to
 	books   *shelfarrtest.Shelfarr // nil until addBooks starts it
+	web     *BooksPage
+	turns   int // of the calls to web
 	events  int
 }
 
@@ -513,6 +515,7 @@ func (w *world) restart() {
 	w.plugin = New(func() Host { return w.host })
 	w.plugin.now = w.clock.now
 	w.plugin.settings.Store(&w.config)
+	w.web = NewBooksPage(w.plugin)
 }
 
 func (w *world) viewer(p person) *pluginv1.RequestViewer {

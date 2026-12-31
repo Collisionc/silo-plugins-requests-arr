@@ -1,0 +1,68 @@
+/* The colours and sizes are those of Silo's own web pages, which are dark only. */
+:root {
+  --background: #141417;
+  --card: #1c1c20;
+  --raised: #232328;
+  --border: #28282e;
+  --outline: #6a6a74;
+  --text: #e8e8ec;
+  --muted: #a4a4ae;
+  --good: oklch(0.75 0.18 145);
+  --bad: #f37373;
+}
+
+*, ::before, ::after { box-sizing: border-box; }
+[hidden] { display: none !important; }
+
+body {
+  margin: 0;
+  padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) 48px max(16px, env(safe-area-inset-left));
+  background: var(--background);
+  color: var(--text);
+  font: 15px/1.5 system-ui, sans-serif;
+}
+header, main { max-width: 1080px; margin: 0 auto; }
+header a { display: inline-block; padding: 8px 0; }
+h1 { margin: 8px 0 16px; font-size: 26px; line-height: 1.25; }
+h2 { margin: 40px 0 4px; font-size: 19px; }
+h3 { margin: 0; font-size: 15px; line-height: 1.35; overflow-wrap: anywhere; }
+p { margin: 0; overflow-wrap: anywhere; }
+ul { margin: 16px 0 0; padding: 0; list-style: none; }
+a { color: var(--muted); }
+a:hover { color: var(--text); }
+.muted { color: var(--muted); font-size: 14px; }
+.good strong { color: var(--good); }
+.bad, .bad strong { color: var(--bad); }
+.detail { display: block; color: var(--muted); font-size: 14px; }
+.unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+:focus-visible { outline: 3px solid var(--outline); outline-offset: 2px; }
+button, input { min-height: 36px; border-radius: 10px; font: inherit; }
+button { padding: 0 16px; border: 1px solid var(--border); background: var(--raised); color: var(--text); font-weight: 500; cursor: pointer; }
+button:hover { border-color: var(--outline); }
+button.primary { border-color: transparent; background: var(--text); color: var(--background); }
+button.primary:hover { opacity: 0.9; }
+button.danger { color: var(--bad); }
+button.small { min-height: 32px; padding: 0 12px; font-size: 14px; }
+
+label { display: block; margin-bottom: 6px; }
+.field { display: flex; gap: 8px; max-width: 640px; }
+.field input { flex: 1; min-width: 0; padding: 0 12px; border: 1px solid var(--outline); background: var(--card); color: inherit; font-size: 16px; }
+#status { min-height: 1.5em; margin-top: 12px; }
+#list-status { margin-top: 12px; }
+
+li { border: 1px solid var(--border); border-radius: 12px; background: var(--card); }
+.books { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); gap: 12px; }
+.books li { display: flex; gap: 14px; padding: 14px; }
+.books li > :last-child { flex: 1; min-width: 0; }
+.books li > div > div { margin-top: 10px; }
+.cover { flex: none; width: 80px; height: 120px; border-radius: 6px; background: var(--raised); overflow: hidden; }
+.cover img { width: 100%; height: 100%; object-fit: cover; }
+.requests li { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin-top: 8px; padding: 12px 14px; }
+.requests li > div { min-width: 0; }
+.requests button { flex: none; }
+
+dialog { max-width: min(420px, calc(100vw - 32px)); padding: 20px; border: 1px solid var(--border); border-radius: 12px; background: var(--card); color: var(--text); }
+dialog::backdrop { background: rgb(0 0 0 / 0.6); }
+dialog p { margin-bottom: 16px; }
+dialog button + button { margin-left: 8px; }

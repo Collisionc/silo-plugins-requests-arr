@@ -11,6 +11,7 @@ import (
 
 	pluginv1 "github.com/Silo-Server/silo-plugin-sdk/pkg/pluginproto/silo/plugin/v1"
 	"github.com/Silo-Server/silo-plugin-sdk/pkg/pluginsdk/config"
+	"github.com/Silo-Server/silo-plugin-sdk/pkg/pluginsdk/httproute"
 	"github.com/Silo-Server/silo-plugin-sdk/pkg/pluginsdk/requestsystem"
 
 	"github.com/Silo-Community/silo-plugins-requests-arr/internal/arr"
@@ -141,6 +142,9 @@ type service struct {
 	AnimeQualityProfileID int    `json:"anime_quality_profile_id"`
 	AnimeTags             []int  `json:"anime_tags"`
 
+	// BooksPage says who can use the page for books. It is Shelfarr's.
+	BooksPage string `json:"books_page"`
+
 	// fixedSeriesType: a rule chose the series type, for anime as well.
 	fixedSeriesType bool
 }
@@ -260,6 +264,20 @@ func (s settings) books() *service {
 		return nil
 	}
 	return found
+}
+
+// Who can use the page for books.
+const (
+	forAdmins   = "admins"
+	forPrimary  = "primary"
+	forEveryone = "everyone"
+)
+
+// admits reports whether a person can use the page for books: administrators,
+// and whom they let in. For Silo, a person is an administrator only on the
+// account's primary profile.
+func (s *service) admits(viewer httproute.Viewer) bool {
+	return viewer.Admin || s.BooksPage == forEveryone || s.BooksPage == forPrimary && viewer.ProfilePrimary
 }
 
 func decodeService(value map[string]any) (*service, error) {

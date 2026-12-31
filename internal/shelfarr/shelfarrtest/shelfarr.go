@@ -34,11 +34,13 @@ const (
 	List   = "GET /requests"
 	Get    = "GET /requests/:id"
 	Order  = "POST /requests"
+	Cancel = "DELETE /requests/:id"
 	Retry  = "POST /requests/:id/retry"
 )
 
 var scopes = map[string]string{
-	Search: "search:read", List: "requests:read", Get: "requests:read", Order: "requests:write", Retry: "requests:admin",
+	Search: "search:read", List: "requests:read", Get: "requests:read", Order: "requests:write", Cancel: "requests:write",
+	Retry: "requests:admin",
 }
 
 // Result is a book the catalogs know, as Shelfarr merges it.
@@ -279,7 +281,7 @@ func (s *Shelfarr) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body map[string]any
-	if r.Method != http.MethodGet {
+	if r.Method == http.MethodPost {
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			s.t.Errorf("%s: %v", call, err)
 		}
@@ -345,7 +347,14 @@ func (s *Shelfarr) answer(call string, r *http.Request, body map[string]any) (in
 		return http.StatusNotFound, map[string]any{"status": 404, "error": "Not Found"}
 	}
 	request := s.requests[i]
-	if call == Retry {
+	switch call {
+	case Cancel:
+		// Processing stands for an import that has begun.
+		if request.Status == "completed" || request.Status == "processing" {
+			return refuse(http.StatusUnprocessableEntity, "Cannot cancel request in "+request.Status+" status")
+		}
+		request.Status, request.Attention = "failed", false
+	case Retry:
 		switch {
 		case request.Status == "completed", !request.Attention && !slices.Contains([]string{"pending", "awaiting_purchase", "not_found", "failed"}, request.Status):
 			return refuse(http.StatusUnprocessableEntity, "Request cannot be retried")

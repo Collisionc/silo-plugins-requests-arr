@@ -1,6 +1,7 @@
 // Command silo-plugins-requests-arr handles Silo requests with Sonarr, Radarr
 // and Shelfarr (request_system.v1). It can also fulfill Silo's built-in movie
-// and series requests (request_router.v1).
+// and series requests (request_router.v1), and it has a page of its own to
+// request books (http_routes.v1).
 package main
 
 import (
@@ -24,6 +25,7 @@ func main() {
 		}
 		return nil
 	})
-	runtime.ServeManifestWithOptions(manifestJSON, version, runtime.CapabilityServers{RequestRouter: router.New()},
+	runtime.ServeManifestWithOptions(manifestJSON, version,
+		runtime.CapabilityServers{RequestRouter: router.New(), HttpRoutes: requests.NewBooksPage(system)},
 		runtime.WithRequestSystem(system), runtime.WithRequestRules(system), runtime.WithConfigure(system.Configure), runtime.WithConfigurationChecks(requests.Checks{}))
 }

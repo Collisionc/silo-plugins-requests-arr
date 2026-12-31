@@ -14,23 +14,28 @@ invitation.
 Bug fixes do not require a new issue. Describe the problem and how you verified
 the fix in the pull request. Link an existing issue if one covers the bug.
 
-## Two capabilities
+## Three capabilities
 
 `request_router.v1` (`internal/router`) fulfills requests for Silo's built-in
 request system. `request_system.v1` (`internal/requests`) runs requests itself.
 Both use `internal/arr` to talk to Radarr and Sonarr. `request_system.v1` also
-uses `internal/shelfarr` to talk to Shelfarr.
+uses `internal/shelfarr` to talk to Shelfarr. So does `http_routes.v1`, the page
+to request books (`internal/requests/books_page.go` and `internal/requests/page`).
 
 - Keep the plugin ID, the capability IDs `arr` and `requests`, and setting keys
   unchanged. Silo stores connections, requests, and settings under them.
-- Changes in `internal/arr` can affect both capabilities. Router tests must pass
-  unchanged unless the change is meant for the router.
+- Changes in `internal/arr` can affect both capabilities that use it. Router
+  tests must pass unchanged unless the change is meant for the router.
+- The page runs on Silo's own address, with the rights of whoever opens it. Show
+  what comes from Shelfarr only as text, keep the page's content security policy
+  as strict as it is, and accept changes only as JSON.
 - `internal/arr/arrtest` provides fake Radarr and Sonarr servers, and
   `internal/shelfarr/shelfarrtest` a fake Shelfarr server. Before adding another
   call to a fake, check it in the source of the real service.
-- A Silo server that does not support `request_system.v1` rejects the whole
-  plugin. Release the first version that includes `request_system.v1` only after
-  a Silo release supports it.
+- A Silo server whose plugin SDK is older than v0.42.0 does not know
+  `request_system.v1` and rejects the whole plugin. Silo 0.24.0 and later accept
+  the plugin. One that cannot run requests with a plugin uses the router and the
+  page.
 
 ## Release
 
