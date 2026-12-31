@@ -70,6 +70,7 @@ func (j *job) mediaType() string { return j.record.GetTitle().GetMediaType() }
 type intent struct {
 	order  *order
 	server string // where the order was before
+	book   bookNote
 }
 
 // pending reports a request that must not be ordered: it waits for approval,
@@ -156,6 +157,9 @@ func (j *job) compare(ctx context.Context, o *order, p *part, unit *arr.Unit) er
 		if isBook(j.mediaType()) && j.library.facts.GetUntracked() {
 			return nil
 		}
+		if p.Unseen {
+			break // it can still turn up, and cannot be lost
+		}
 		// Silo sends another event once it is sure that a copy is gone. Until
 		// then a better one may be about to take its place.
 		if have == 0 && !j.library.facts.GetSettling() {
@@ -181,6 +185,8 @@ func (j *job) compare(ctx context.Context, o *order, p *part, unit *arr.Unit) er
 	}
 	if seen, err := j.canSee(ctx, key, any); err != nil {
 		return err
+	} else if !seen && p.State == partDone {
+		return nil
 	} else if !seen {
 		// Saying "available" would tell them of a library they cannot open.
 		p.View = view{Phase: attention, Reason: "An administrator needs to check this request."}
@@ -265,12 +271,12 @@ func (j *job) follow(ctx context.Context, o *order) error {
 		j.at(o.Note.SentAt.Add(settleTime))
 		return nil
 	}
-	if isBook(j.mediaType()) {
-		return j.followBook(ctx, o, wanted)
-	}
 	if !o.Refused.IsZero() && j.now().Before(o.Refused.Add(refusalPause(o.Refusals))) {
 		j.at(o.Refused.Add(refusalPause(o.Refusals)))
 		return nil
+	}
+	if isBook(j.mediaType()) {
+		return j.followBook(ctx, o, wanted[0])
 	}
 
 	in, found, problem := j.settings.find(j.mediaType(), o.Version, o.Route)
@@ -309,7 +315,7 @@ func (j *job) follow(ctx context.Context, o *order) error {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			j.markDown(in, err)
+			j.markDown(in.key, err)
 			j.outage(o, wanted, err)
 			return nil
 		}
@@ -374,9 +380,9 @@ func (j *job) clear(ctx context.Context, o *order, write *arr.Write, address str
 			return errStale // look at the request as it is now
 		}
 	}
-	j.intent = &intent{o, o.Server}
+	j.intent = &intent{o, o.Server, o.Book}
 	o.Note.Begin(write, j.now())
-	o.Server = address
+	o.Server, o.Book.Retry = address, false
 	if err := j.save(ctx, o.Note.SentAt.Add(settleTime)); err != nil {
 		return err
 	}
@@ -623,6 +629,8 @@ func (j *job) announce(ctx context.Context) {
 		}
 		switch {
 		case j.pending():
+		case o.Parts[0].Unseen:
+			j.tell(ctx, "requester", "other", "downloaded:"+o.Version, title+" was downloaded. "+unseenView.Detail)
 		case all(partDone):
 			text := title + " is available"
 			if o.Version == uhd {
@@ -777,7 +785,7 @@ func (j *job) sendBack(ctx context.Context) {
 func (j *job) dropIntent() {
 	if j.intent != nil {
 		j.intent.order.Note.Abort()
-		j.intent.order.Server = j.intent.server
+		j.intent.order.Server, j.intent.order.Book = j.intent.server, j.intent.book
 		j.intent = nil
 	}
 	j.recheck = false

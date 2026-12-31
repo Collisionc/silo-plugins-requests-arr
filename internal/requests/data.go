@@ -66,10 +66,8 @@ type order struct {
 	// Stays: it is tried again at the server that has it, whatever the rules
 	// say now. It matters until something is sent there again.
 	Stays bool `json:"stays,omitempty"`
-	// An approver can retry a failed Shelfarr request we created. Reused
-	// requests belong to someone else and are only ever read.
-	BookCreated bool `json:"book_created,omitempty"`
-	RetryBook   bool `json:"retry_book,omitempty"`
+	// Book is for an order at Shelfarr.
+	Book bookNote `json:"book,omitzero"`
 }
 
 // part is what a person follows on its own: a movie, a series or one season.
@@ -80,6 +78,8 @@ type part struct {
 	AnyFile bool `json:"any_file,omitempty"`
 	// Only4K: this Standard part is gone, and a 4K file is there instead.
 	Only4K bool `json:"only_4k,omitempty"`
+	// Unseen: this book was downloaded, and Silo never found it.
+	Unseen bool `json:"unseen,omitempty"`
 	// OnDiskAt is when the service first had the files, LostAt when they were
 	// first found missing after that, and WantedAt when a search began.
 	// AddingAt is when the service was first seen adding the title.
@@ -360,10 +360,11 @@ func (d *recordData) summary() (phase pluginv1.RequestPhase, label, detail, reas
 	var leadLabel string
 	counts := map[partState]int{}
 	var lost, only4K, gone []string
-	total := 0
+	total, unseen := 0, false
 	for _, o := range d.Orders {
 		for _, p := range o.Parts {
 			total++
+			unseen = unseen || p.Unseen
 			counts[p.State]++
 			name := d.partLabel(o.Version, p.Season)
 			switch {
@@ -404,6 +405,8 @@ func (d *recordData) summary() (phase pluginv1.RequestPhase, label, detail, reas
 			}
 		}
 		return lead.View.Phase, lead.View.Label, detail, reason
+	case unseen: // a book, which has only this part
+		return done, unseenView.Label, unseenView.Detail, ""
 	case counts[partDone] > 0:
 		return done, "", strings.Join(missing, " "), ""
 	case len(only4K) > 0 && len(lost) == 0:
@@ -465,13 +468,13 @@ func (d *recordData) again(s settings, mediaType string) {
 	d.Attempt++
 	for _, o := range d.Orders {
 		if isBook(mediaType) {
-			// Keep the destination and request ID. Even an explicit retry
-			// checks the original server before it considers another write.
-			o.RetryBook = o.BookCreated && o.Note.EntryID > 0
+			// The request in Shelfarr is looked at once more before anything is
+			// sent: what can be done depends on it. An order nobody confirmed is
+			// forgotten, so it can be sent again.
 			if o.Note.EntryID == 0 {
-				o.Note.Abort()
+				o.Server, o.Note = "", arr.OrderNote{}
 			}
-			o.Parts[0].View = requested
+			*o = order{Version: o.Version, Server: o.Server, Note: o.Note, Book: bookNote{MadeAt: o.Book.MadeAt, Retry: true}, Parts: []*part{{Season: arr.WholeTitle, View: requested}}}
 			continue
 		}
 		stuck, stays := false, o.staysPut(s, mediaType)

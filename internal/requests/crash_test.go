@@ -48,7 +48,18 @@ func (w *world) arm(points int) *fuse {
 		return f.burn()
 	}
 	w.host.before, w.host.after = step, step
+	type server interface {
+		Intercept(func(http.ResponseWriter, *http.Request) bool)
+		Applied(func(string) bool)
+	}
+	var servers []server
 	for _, s := range w.services() {
+		servers = append(servers, s)
+	}
+	if w.books != nil {
+		servers = append(servers, w.books)
+	}
+	for _, s := range servers {
 		s.Intercept(func(rw http.ResponseWriter, r *http.Request) bool {
 			if isDead() || r.Method != http.MethodGet && step() != nil {
 				return down(rw, r)

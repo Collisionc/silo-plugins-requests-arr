@@ -74,14 +74,17 @@ to expose book search, or you can use the server API below.
 
 1. In Shelfarr, create a user token under **Profile > API tokens** with
    `search:read`, `requests:read` and `requests:write`. Prefer a dedicated
-   account. All Silo book orders use that account and its Shelfarr approval
-   settings. The plugin sends no Silo user names or email addresses.
+   account, because all Silo book orders are made by it. The API token in
+   Shelfarr's own settings belongs to no account and cannot order. The plugin
+   sends no Silo user names or email addresses.
 2. In Silo, select **Sonarr, Radarr & Shelfarr Requests** under **Settings >
    Requests > Run requests with**. Open **Plugin settings > Shelfarr**.
 3. Enter the base address, such as `http://shelfarr:5056` or
    `https://media.example.org/books`, and the token without the `Bearer`
-   prefix. **Check connection** reads one page of requests without placing
-   an order. Save to enable **Ebooks** and **Audiobooks**.
+   prefix. **Check connection** tests the address and every scope the plugin
+   needs. It does so with an empty search and an order without a book, which
+   Shelfarr refuses, so nothing is searched or ordered. Save to enable
+   **Ebooks** and **Audiobooks**.
 4. Configure Silo permissions for each format. A request covers one format.
    Request the other separately. Profiles with a rating limit may see no
    results because Shelfarr does not provide a content rating.
@@ -96,22 +99,38 @@ include a new UUID in `submission_id`. Reuse it when repeating the same
 submission. Follow the returned record IDs under `/api/v2/request-system/requests`.
 
 Shelfarr's [v1 search API](https://shelfarr.org/getting-started.html#api-access)
-returns up to 20 results. On selection, the plugin searches again using the
-catalog title and checks the work ID and format. If a result has changed or
-fallen out of the results, search again. Silo uses the provider ID and ISBN
-when available to match the book to its library. **Downloaded** means
-Shelfarr finished. **Available** means Silo can see the book in the requester's
-library on hosts that track books. If it stays downloaded, check the library
-path, scan and matching metadata.
+returns up to 20 results. On selection, the plugin searches again by title and
+author, then by ISBN or title alone, and accepts only a result with one of the
+same work IDs. If the book is no longer found, search again.
 
-Before ordering, the plugin checks the 100 most recent requests visible to
-the token and reuses a matching active request. It saves the request ID for
-status checks. If submission is uncertain, it checks again and asks for an
-administrator's help before resending. Check Shelfarr before choosing **Retry**.
-For a failed or missing release on an order this plugin created, retrying
-from Silo requires the optional `requests:admin` token scope. You can also
-retry directly in Shelfarr. Canceling in Silo stops tracking and leaves any
-existing Shelfarr order in place.
+- **Downloaded and Available.** **Downloaded** means Shelfarr has the book.
+  **Available** means Silo also recognized it in the requester's library. Silo
+  matches books by ISBN or Google Books ID, and a file can carry those of
+  another edition. The plugin also passes on the Open Library and Hardcover
+  work IDs, for hosts that can match by them. A book that is not recognized
+  within a day is closed as **Downloaded**, and the requester is told. It still
+  becomes **Available** if Silo recognizes it later. If this happens often,
+  check the library path, scan and metadata. On hosts that do not track books,
+  a finished book counts as **Available**.
+- **Existing requests.** Before ordering, the plugin checks the 100 most recent
+  requests visible to the token and follows a matching one that is still
+  active. **Already requested** means another Shelfarr account requested the
+  book. The plugin tries again until that request has finished or failed.
+- **Nothing found.** Shelfarr repeats a search that found nothing, so **No
+  release found yet** needs no action. Approvers are notified when Shelfarr
+  stops searching.
+- **Refused orders.** Approvers are told why, such as a missing scope. The
+  order is sent again after an hour, then less often, down to once a day.
+- **Unconfirmed orders.** If the connection breaks while an order is sent, the
+  plugin looks for it in Shelfarr. If it is not there, approvers are asked for
+  help before it is sent again. Check Shelfarr before choosing **Retry**.
+- **Retry.** This orders a failed book again. With an administrator's token that
+  has the optional `requests:admin` scope, it continues the existing request
+  instead, which skips the release that failed. Requests that wait for a choice
+  or a purchase need that scope, or can be handled in Shelfarr. The plugin
+  never changes a request that was made outside Silo.
+- **Cancel.** Canceling in Silo stops tracking and leaves any existing Shelfarr
+  order in place.
 
 ### Rules and more servers
 

@@ -200,23 +200,29 @@ func (w *worker) save(ctx context.Context, record *pluginv1.RequestRecord, data 
 }
 
 // client returns the client for a service, or the error it already gave in
-// this batch: a service that hangs should not cost every record a timeout.
+// this batch.
 func (w *worker) client(in slot, found *service) (*arr.OrderClient, error) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if err := w.down[in.key]; err != nil {
+	if err := w.isDown(in.key); err != nil {
 		return nil, err
 	}
 	return arr.NewOrderClient(found.instance(in), w.now), nil
 }
 
+// isDown returns the error a service already gave in this batch, or nil: one
+// that hangs should not cost every record a timeout.
+func (w *worker) isDown(key string) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.down[key]
+}
+
 // markDown remembers a service that cannot be used. An answer about one title,
 // even an error, does not count.
-func (w *worker) markDown(in slot, err error) {
+func (w *worker) markDown(key string, err error) {
 	if status, ok := errors.AsType[*httpclient.StatusError](err); ok && status.StatusCode != http.StatusUnauthorized && status.StatusCode != http.StatusForbidden {
 		return
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	w.down[in.key] = err
+	w.down[key] = err
 }

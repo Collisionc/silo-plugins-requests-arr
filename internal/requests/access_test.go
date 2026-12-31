@@ -9,17 +9,23 @@ import (
 	pluginv1 "github.com/Silo-Server/silo-plugin-sdk/pkg/pluginproto/silo/plugin/v1"
 
 	"github.com/Silo-Community/silo-plugins-requests-arr/internal/arr/arrtest"
+	"github.com/Silo-Community/silo-plugins-requests-arr/internal/shelfarr"
+	"github.com/Silo-Community/silo-plugins-requests-arr/internal/shelfarr/shelfarrtest"
 )
 
 const off = pluginv1.RequestPermissionLevel_REQUEST_PERMISSION_LEVEL_OFF
 
 // changes counts what reached the services.
 func (w *world) changes() int {
-	return len(w.radarr.Writes()) + len(w.radarr4.Writes()) + len(w.sonarr.Writes()) + len(w.sonarr4.Writes())
+	n := len(w.radarr.Writes()) + len(w.radarr4.Writes()) + len(w.sonarr.Writes()) + len(w.sonarr4.Writes())
+	if w.books != nil {
+		n += w.books.Count(shelfarrtest.Order) + w.books.Count(shelfarrtest.Retry)
+	}
+	return n
 }
 
-// Every kind of change in Radarr or Sonarr, up to the moment before it is
-// sent. A permission that changes at that moment has to stop it.
+// Every kind of change in a service, up to the moment before it is sent. A
+// permission that changes at that moment has to stop it.
 var outsideWrites = map[string]struct {
 	permission string
 	// prepare returns the request. Its next look sends the change.
@@ -91,6 +97,31 @@ var outsideWrites = map[string]struct {
 		w.sonarr.Change(arcTVDB, func(s *arrtest.Series) { s.Episodes = all.Episodes })
 		return id
 	}, func(w *world) bool { return w.sonarr.Count("PUT /api/v3/series/201") == 2 }},
+	"ordering a book": {"request", func(w *world) string {
+		w.addBooks()
+		return w.request(alice, bookTitle(ebook), nil)
+	}, func(w *world) bool { return w.books.Count(shelfarrtest.Order) == 1 }},
+	"ordering a book again after a retry": {"request", func(w *world) string {
+		return retriedBook(w, func() { w.books.Delete(1) })
+	}, func(w *world) bool { return w.books.Count(shelfarrtest.Order) == 2 }},
+	"retrying a book in Shelfarr": {"request", func(w *world) string {
+		return retriedBook(w, func() { w.books.Set(1, shelfarr.Failed) })
+	}, func(w *world) bool {
+		return w.books.Count(shelfarrtest.Order) == 1 && w.books.Count(shelfarrtest.Retry) == 1
+	}},
+}
+
+// retriedBook is a book that was ordered, had something happen to it, and that
+// someone wants to try again.
+func retriedBook(w *world, happens func()) string {
+	w.addBooks()
+	w.books.Allow(everyScope...)
+	id := w.request(alice, bookTitle(ebook), nil)
+	w.deliver()
+	happens()
+	w.pass(time.Minute)
+	w.do(boss, kindRetry, id)
+	return id
 }
 
 func TestNothingIsSentOnceApprovalIsNeeded(t *testing.T) {

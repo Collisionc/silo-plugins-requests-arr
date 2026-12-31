@@ -1,4 +1,4 @@
-# Contributing to the Sonarr & Radarr Requests Plugin
+# Contributing to the Sonarr, Radarr & Shelfarr Requests Plugin
 
 The [Silo contribution guide](https://github.com/Silo-Server/.github/blob/main/CONTRIBUTING.md)
 covers project-wide coordination, focused changes, evidence, AI disclosure, and
@@ -18,14 +18,16 @@ the fix in the pull request. Link an existing issue if one covers the bug.
 
 `request_router.v1` (`internal/router`) fulfills requests for Silo's built-in
 request system. `request_system.v1` (`internal/requests`) runs requests itself.
-Both use `internal/arr` to talk to Radarr and Sonarr.
+Both use `internal/arr` to talk to Radarr and Sonarr. `request_system.v1` also
+uses `internal/shelfarr` to talk to Shelfarr.
 
 - Keep the plugin ID, the capability IDs `arr` and `requests`, and setting keys
   unchanged. Silo stores connections, requests, and settings under them.
 - Changes in `internal/arr` can affect both capabilities. Router tests must pass
   unchanged unless the change is meant for the router.
-- `internal/arr/arrtest` provides fake Radarr and Sonarr servers. Before adding
-  another Radarr or Sonarr call to the fakes, check it in their source.
+- `internal/arr/arrtest` provides fake Radarr and Sonarr servers, and
+  `internal/shelfarr/shelfarrtest` a fake Shelfarr server. Before adding another
+  call to a fake, check it in the source of the real service.
 - A Silo server that does not support `request_system.v1` rejects the whole
   plugin. Release the first version that includes `request_system.v1` only after
   a Silo release supports it.

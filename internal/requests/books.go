@@ -1,13 +1,15 @@
 package requests
 
 import (
+	"cmp"
 	"context"
+	"log/slog"
+	"maps"
 	"net/url"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
-	"unicode/utf8"
 
 	pluginv1 "github.com/Silo-Server/silo-plugin-sdk/pkg/pluginproto/silo/plugin/v1"
 	"github.com/Silo-Server/silo-plugin-sdk/pkg/pluginsdk/requestsystem"
@@ -20,7 +22,18 @@ import (
 var (
 	validWorkID = regexp.MustCompile(`^(openlibrary|hardcover|google_books|dnb):[a-zA-Z0-9_.-]{1,128}$`)
 	validISBN   = regexp.MustCompile(`^([0-9]{9}[0-9X]|[0-9]{13})$`)
+	// noWord is what must not be in a search for a title and its author. Open
+	// Library finds "Eats, Shoots & Leaves", but not with "Lynne Truss" after
+	// it. "Ocean's" is "Ocean" there, without an "s". The marks inside Persian
+	// and Catalan words do matter.
+	noWord = regexp.MustCompile(`(?i:['’]s)?(?:[^\p{L}\p{M}\p{N}\p{Cf}·]+|$)`)
 )
+
+// catalogs are the names Silo has for the IDs of Shelfarr's catalogs. What
+// Silo calls "openlibrary" is an edition, and Shelfarr's ID is of the work.
+var catalogs = map[string]string{
+	"openlibrary": "openlibrary_work", "hardcover": "hardcover", "google_books": "googlebooks", "dnb": "dnb",
+}
 
 // FindTitles handles both a search and Silo's lookup by external IDs before
 // creation. Only metadata returned by Shelfarr can become a request title.
@@ -37,102 +50,119 @@ func (s *Server) FindTitles(ctx context.Context, req *pluginv1.FindRequestTitles
 	if req.GetPageToken() != "" {
 		return out, nil // Shelfarr returns one ranked page
 	}
-	query := strings.TrimSpace(req.GetQuery())
-	var wanted string
+	client := shelfarr.New(found.URL, found.APIKey)
 	if title := req.GetTitle(); title != nil {
-		ids := title.GetExternalIds()
-		wanted = ids[bookServer]
-		if title.GetMediaType() != format || !validWorkID.MatchString(wanted) {
-			return out, nil
+		match, err := findAgain(ctx, client, title, format)
+		if err != nil {
+			return nil, searchProblem(ctx, err)
 		}
-		// The v1 search endpoint has no GET by work ID. Repeat the title
-		// search using a public lookup hint, then require the exact work.
-		// Never use a client's title, creator or year as metadata.
-		if hint := ids[lookupID]; hint != "" {
-			var ok bool
-			query, ok = strings.CutPrefix(hint, wanted+"|")
-			if !ok || len(hint) > requestsystem.MaxIDBytes {
-				return out, nil
-			}
+		if match != nil {
+			out.Titles = append(out.Titles, match)
 		}
-		if query == "" {
-			query = ids["isbn"]
-		}
-		if query == "" {
-			query = wanted
-		}
+		return out, nil
 	}
+	query := strings.TrimSpace(req.GetQuery())
 	if query == "" {
 		return nil, status.Error(codes.InvalidArgument, "enter a book title, author or ISBN")
 	}
-	client := shelfarr.New(found.URL, found.APIKey)
 	books, err := client.Search(ctx, query)
-	// A common title may fall outside Shelfarr's first 20 results. An ISBN
-	// can narrow that search, but never replaces the work ID check below.
-	if isbn := req.GetTitle().GetExternalIds()["isbn"]; err == nil && wanted != "" && isbn != query && validISBN.MatchString(isbn) &&
-		!slices.ContainsFunc(books, func(b shelfarr.Book) bool { return b.WorkID == wanted }) {
-		books, err = client.Search(ctx, isbn)
-	}
 	if err != nil {
-		if ctx.Err() != nil {
-			return nil, status.FromContextError(ctx.Err()).Err()
-		}
-		return nil, status.Error(codes.Unavailable, "Shelfarr search is unavailable. Check the connection and search:read scope.")
+		return nil, searchProblem(ctx, err)
 	}
 	seen := map[string]bool{}
 	for _, book := range books {
-		if seen[book.WorkID] || wanted != "" && wanted != book.WorkID {
+		match := bookMatch(book, format, nil)
+		if match == nil || seen[book.WorkID] {
 			continue
-		}
-		match := bookMatch(book, format)
-		if match == nil {
-			continue
-		}
-		if wanted != "" {
-			for key, id := range req.GetTitle().GetExternalIds() {
-				if match.Title.ExternalIds[key] != id {
-					return out, nil
-				}
-			}
 		}
 		seen[book.WorkID] = true
 		out.Titles = append(out.Titles, match)
-		if wanted != "" || len(out.Titles) == requestsystem.MaxFoundTitles {
+		if len(out.Titles) == requestsystem.MaxFoundTitles {
 			break
 		}
 	}
 	return out, nil
 }
 
+func searchProblem(ctx context.Context, err error) error {
+	if ctx.Err() != nil {
+		return status.FromContextError(ctx.Err()).Err()
+	}
+	logProblem(ctx, slog.LevelWarn, "a book search failed", "error", err)
+	return status.Error(codes.Unavailable, "Shelfarr search is unavailable. Check the connection and search:read scope.")
+}
+
 const lookupID = "shelfarr_lookup"
 
-func bookMatch(book shelfarr.Book, format string) *pluginv1.RequestTitleMatch {
-	name := clipText(book.Title)
-	if name == "" || !validWorkID.MatchString(book.WorkID) ||
+// lookupHint is what findAgain needs of a book besides its work ID. It begins
+// with that ID, so books of the same name do not share the hint.
+func lookupHint(workID, name, author string) string {
+	hint := workID + "|" + name + "|" + author
+	if len(hint) > requestsystem.MaxIDBytes {
+		hint = strings.ToValidUTF8(hint[:requestsystem.MaxIDBytes], "") // it can end inside a character
+		if end := strings.LastIndexByte(hint, ' '); end > 0 {
+			hint = hint[:end] // half a word finds nothing
+		}
+	}
+	return strings.TrimSpace(hint)
+}
+
+// findAgain finds a book of an earlier search. Silo sends back only its IDs,
+// potentially to a different process, and Shelfarr cannot look up a work. So
+// the words in the hint are searched for, and only a book with one of the work
+// IDs counts: its own catalog may not answer this time. The author is among the
+// words because other books of a common title would fill the answer. If that
+// finds nothing, the ISBN or the title alone still can.
+func findAgain(ctx context.Context, client *shelfarr.Client, title *pluginv1.RequestTitle, format string) (*pluginv1.RequestTitleMatch, error) {
+	asked := title.GetExternalIds()
+	wanted, hint := asked[bookServer], asked[lookupID]
+	words, ok := strings.CutPrefix(hint, wanted+"|")
+	if title.GetMediaType() != format || !validWorkID.MatchString(wanted) || hint != "" && !ok || len(hint) > requestsystem.MaxIDBytes {
+		return nil, nil
+	}
+	second, _, _ := strings.Cut(words, "|")
+	if validISBN.MatchString(asked["isbn"]) {
+		second = asked["isbn"]
+	}
+	first, works := strings.TrimSpace(noWord.ReplaceAllString(words, " ")), workIDs(title)
+	for i, query := range []string{first, second} {
+		if query == "" || i > 0 && query == first {
+			continue
+		}
+		books, err := client.Search(ctx, query)
+		if err != nil {
+			return nil, err
+		}
+		for _, book := range books {
+			same := slices.ContainsFunc(book.WorkIDs(), func(id string) bool { return slices.Contains(works, id) })
+			if match := bookMatch(book, format, asked); same && match != nil {
+				return match, nil
+			}
+		}
+	}
+	return nil, nil
+}
+
+// bookMatch is a search result as a title, or nil when it is not one. asked
+// are the IDs of a lookup. Its catalogs need not answer as they did the first
+// time: the title keeps the IDs they still confirm, and leaves out the others,
+// because Silo takes no title that contradicts what it asked for.
+func bookMatch(book shelfarr.Book, format string, asked map[string]string) *pluginv1.RequestTitleMatch {
+	name, author, workID := clipText(book.Title), clipText(book.Author), cmp.Or(asked[bookServer], book.WorkID)
+	if name == "" || !validWorkID.MatchString(workID) ||
 		book.ContentKind != "" && book.ContentKind != "book" ||
 		book.AvailableBookTypes != nil && !slices.Contains(book.AvailableBookTypes, format) {
 		return nil
 	}
-
-	// Silo sends back only external IDs, potentially to a different process.
-	// Use the catalog title, never the user's search terms. Bind the hint to
-	// its work so unrelated titles with the same name share no lookup ID.
-	hint := book.WorkID + "|" + name
-	if len(hint) > requestsystem.MaxIDBytes {
-		hint = hint[:requestsystem.MaxIDBytes]
-		for !utf8.ValidString(hint) {
-			hint = hint[:len(hint)-1]
+	ids := map[string]string{bookServer: workID, lookupID: cmp.Or(asked[lookupID], lookupHint(workID, name, author))}
+	for key, known := range bookIDs(book) {
+		if want := asked[key]; want == "" {
+			ids[key] = known[0]
+		} else if slices.Contains(known, want) {
+			ids[key] = want
 		}
 	}
-	provider, id, _ := strings.Cut(book.WorkID, ":")
-	ids := map[string]string{bookServer: book.WorkID, provider: id, lookupID: strings.TrimSpace(hint)}
-	if isbn, ok := strings.CutPrefix(book.CanonicalKey, "isbn:"); ok {
-		isbn = strings.NewReplacer("-", "", " ", "").Replace(strings.ToUpper(isbn))
-		if validISBN.MatchString(isbn) {
-			ids["isbn"] = isbn
-		}
-	}
-	title := &pluginv1.RequestTitle{MediaType: format, ExternalIds: ids, Name: name, Creator: clipText(book.Author)}
+	title := &pluginv1.RequestTitle{MediaType: format, ExternalIds: ids, Name: name, Creator: author}
 	if year, err := strconv.ParseInt(book.Year.String(), 10, 32); err == nil && year > 0 {
 		title.Year = int32(year)
 	}
@@ -142,4 +172,43 @@ func bookMatch(book shelfarr.Book, format string) *pluginv1.RequestTitleMatch {
 		match.ImageUrl = book.CoverURL
 	}
 	return match
+}
+
+// bookIDs are the IDs of a book and its editions, by the names Silo has for
+// them. The first of each is the one to show.
+func bookIDs(book shelfarr.Book) map[string][]string {
+	ids := map[string][]string{}
+	for _, workID := range book.WorkIDs() {
+		catalog, id, _ := strings.Cut(workID, ":")
+		if validWorkID.MatchString(workID) {
+			ids[catalogs[catalog]] = append(ids[catalogs[catalog]], id)
+		}
+	}
+	var isbns []string
+	if isbn, ok := strings.CutPrefix(book.CanonicalKey, "isbn:"); ok {
+		isbns = append(isbns, isbn)
+	}
+	for _, edition := range book.Editions {
+		isbns = append(isbns, edition.ISBN13, edition.ISBN10)
+	}
+	for _, isbn := range isbns {
+		isbn = strings.NewReplacer("-", "", " ", "").Replace(strings.ToUpper(isbn))
+		if validISBN.MatchString(isbn) {
+			ids["isbn"] = append(ids["isbn"], isbn)
+		}
+	}
+	return ids
+}
+
+// workIDs are the IDs Shelfarr can know a requested book by. The first is the
+// one it was found with.
+func workIDs(title *pluginv1.RequestTitle) []string {
+	ids := title.GetExternalIds()
+	out := []string{ids[bookServer]}
+	for _, catalog := range slices.Sorted(maps.Keys(catalogs)) {
+		if id := ids[catalogs[catalog]]; id != "" && catalog+":"+id != out[0] {
+			out = append(out, catalog+":"+id)
+		}
+	}
+	return out
 }

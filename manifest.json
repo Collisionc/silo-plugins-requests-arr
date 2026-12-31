@@ -366,7 +366,7 @@
             "key": "api_key",
             "label": "API token",
             "control": "ADMIN_FORM_CONTROL_PASSWORD",
-            "description": "Create a token in Shelfarr under Profile > API tokens with search:read, requests:read and requests:write.",
+            "description": "Create a token in Shelfarr under Profile > API tokens with search:read, requests:read and requests:write. Optional: with requests:admin on an administrator's token, Retry continues a failed request instead of ordering again.",
             "secret": true
           }
         ]

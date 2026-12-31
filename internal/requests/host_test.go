@@ -20,6 +20,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/Silo-Community/silo-plugins-requests-arr/internal/arr/arrtest"
+	"github.com/Silo-Community/silo-plugins-requests-arr/internal/shelfarr/shelfarrtest"
 )
 
 const (
@@ -448,7 +449,8 @@ type world struct {
 	radarr4 *arrtest.Radarr
 	sonarr  *arrtest.Sonarr
 	sonarr4 *arrtest.Sonarr
-	more    []*arrtest.Service // servers only rules send titles to
+	more    []*arrtest.Service     // servers only rules send titles to
+	books   *shelfarrtest.Shelfarr // nil until addBooks starts it
 	events  int
 }
 

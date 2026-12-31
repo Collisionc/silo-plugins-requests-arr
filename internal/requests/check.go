@@ -2,6 +2,7 @@ package requests
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"maps"
 	"net/http"
@@ -79,15 +80,21 @@ func checkShelfarr(ctx context.Context, edited *service, saving bool) *pluginv1.
 	if wrong := edited.checkConnection(); len(wrong) > 0 {
 		return failedCheck(wrong, nil)
 	}
-	// Verify the API envelope without requesting a title or searching external
-	// metadata providers. Write access is checked by Shelfarr when ordering.
-	if _, err := shelfarr.New(edited.URL, edited.APIKey).List(ctx, 1); err != nil {
-		switch shelfarr.StatusCode(err) {
-		case http.StatusUnauthorized, http.StatusForbidden:
-			return failedCheck(problems{"api_key": "Check the Shelfarr token and its requests:read scope."}, nil)
-		default:
-			return failedCheck(problems{"url": "Could not read requests from Shelfarr. Check the address and application prefix."}, nil)
-		}
+	missing, err := shelfarr.New(edited.URL, edited.APIKey).Check(ctx)
+	if err != nil {
+		logProblem(ctx, slog.LevelWarn, "a connection test failed", "server", bookServer, "error", err)
+	}
+	switch code := shelfarr.StatusCode(err); {
+	case errors.Is(err, shelfarr.ErrNoUser):
+		return failedCheck(problems{"api_key": "This token belongs to no user and cannot order. Create one in Shelfarr under Profile > API tokens."}, nil)
+	case code == http.StatusUnauthorized:
+		return failedCheck(problems{"api_key": "Shelfarr does not accept this token."}, nil)
+	case errors.Is(err, shelfarr.ErrUnexpected), code == http.StatusNotFound:
+		return failedCheck(problems{"url": "Shelfarr does not answer here. Check the address and application prefix."}, nil)
+	case err != nil:
+		return failedCheck(problems{"url": arr.UnavailableReason("Shelfarr", err)}, nil)
+	case len(missing) > 0:
+		return failedCheck(problems{"api_key": "The token lacks " + joinWords(missing) + "."}, nil)
 	}
 	return &pluginv1.TestConfigurationResponse{Ok: true}
 }
